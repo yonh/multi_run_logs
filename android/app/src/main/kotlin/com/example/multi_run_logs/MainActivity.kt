@@ -1,5 +1,151 @@
 package com.example.multi_run_logs
 
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Process
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val channelName = "com.example.multi_run_logs/native"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler { call, result ->
+                try {
+                    handle(call, result)
+                } catch (e: Exception) {
+                    result.error("native_error", e.message, null)
+                }
+            }
+    }
+
+    private fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getInstalledApps" -> result.success(installedApps())
+            "getAppIcon" -> {
+                val pkg = call.argument<String>("packageName")
+                result.success(pkg?.let { appIconPng(it) })
+            }
+            "launchApp" -> {
+                val pkg = call.argument<String>("packageName")
+                result.success(pkg != null && launchApp(pkg))
+            }
+            "hasUsageAccess" -> result.success(hasUsageAccess())
+            "openUsageAccessSettings" -> {
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                result.success(true)
+            }
+            "queryForegroundEvents" -> {
+                val start = call.argument<Long>("startMs") ?: 0L
+                val end = call.argument<Long>("endMs") ?: System.currentTimeMillis()
+                val packages = call.argument<List<String>>("packages")?.toSet()
+                result.success(foregroundEvents(start, end, packages))
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    /** 所有带 launcher 入口的已安装应用。 */
+    private fun installedApps(): List<Map<String, String>> {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = packageManager.queryIntentActivities(intent, 0)
+        return resolved
+            .map { ri ->
+                mapOf(
+                    "packageName" to ri.activityInfo.packageName,
+                    "label" to ri.loadLabel(packageManager).toString(),
+                )
+            }
+            .sortedBy { it["label"]!!.lowercase() }
+    }
+
+    private fun appIconPng(packageName: String): ByteArray? {
+        val drawable: Drawable = try {
+            packageManager.getApplicationIcon(packageName)
+        } catch (e: PackageManager.NameNotFoundException) {
+            return null
+        }
+        val bitmap = when (drawable) {
+            is BitmapDrawable -> drawable.bitmap
+            else -> {
+                val b = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(b)
+                drawable.setBounds(0, 0, canvas.width, canvas.height)
+                drawable.draw(canvas)
+                b
+            }
+        }
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
+    private fun launchApp(packageName: String): Boolean {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return false
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+        return true
+    }
+
+    /** 是否已授予"使用情况访问"权限。 */
+    private fun hasUsageAccess(): Boolean {
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        // checkOpNoThrow 在 API 29 标记废弃但全版本可用；unsafeCheckOpNoThrow 需 API 29+。
+        @Suppress("DEPRECATION")
+        val mode = appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS,
+            Process.myUid(),
+            packageName,
+        )
+        if (mode == AppOpsManager.MODE_DEFAULT) {
+            // 部分 ROM 不走 appops，退化为实际查询探测。
+            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val now = System.currentTimeMillis()
+            return !usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 60_000, now)
+                .isNullOrEmpty()
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /**
+     * 当日 MOVE_TO_FOREGROUND（API 29+ 名为 ACTIVITY_RESUMED，值同为 1）事件。
+     * 返回 [{packageName, timeMs}, ...]，由 Dart 侧聚合计数。
+     */
+    private fun foregroundEvents(
+        startMs: Long,
+        endMs: Long,
+        packages: Set<String>?,
+    ): List<Map<String, Any>> {
+        if (!hasUsageAccess()) return emptyList()
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val events = usm.queryEvents(startMs, endMs) ?: return emptyList()
+        val out = mutableListOf<Map<String, Any>>()
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            // ACTIVITY_RESUMED 与旧名 MOVE_TO_FOREGROUND 同为常量 1，
+            // 编译期内联，API 26+ 运行时使用无兼容性问题。
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+                val pkg = event.packageName ?: continue
+                if (packages == null || packages.contains(pkg)) {
+                    out.add(mapOf("packageName" to pkg, "timeMs" to event.timeStamp))
+                }
+            }
+        }
+        return out
+    }
+}

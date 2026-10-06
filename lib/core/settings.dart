@@ -1,0 +1,54 @@
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
+
+/// 设备身份与服务端设置（SharedPreferences 持久化）。
+class SettingsStore extends ChangeNotifier {
+  static const defaultServerUrl = 'http://10.0.2.2:8080';
+  static const _kDeviceId = 'device_id';
+  static const _kDeviceName = 'device_name';
+  static const _kServerUrl = 'server_url';
+
+  final SharedPreferences _prefs;
+  SettingsStore(this._prefs) {
+    var id = _prefs.getString(_kDeviceId);
+    if (id == null || id.isEmpty) {
+      id = const Uuid().v4();
+      _prefs.setString(_kDeviceId, id);
+    }
+    deviceId = id;
+    _deviceName = _prefs.getString(_kDeviceName) ?? '我的手机';
+    _serverUrl = _prefs.getString(_kServerUrl) ?? defaultServerUrl;
+  }
+
+  late final String deviceId;
+  late String _deviceName;
+  late String _serverUrl;
+
+  String get deviceName => _deviceName;
+  String get serverUrl => _serverUrl;
+
+  /// "使用情况访问"权限状态（由原生侧刷新，不持久化）。
+  bool hasUsageAccess = false;
+
+  Future<void> setDeviceName(String v) async {
+    _deviceName = v.trim().isEmpty ? '我的手机' : v.trim();
+    await _prefs.setString(_kDeviceName, _deviceName);
+    notifyListeners();
+  }
+
+  Future<void> setServerUrl(String v) async {
+    var url = v.trim();
+    if (url.endsWith('/')) url = url.substring(0, url.length - 1);
+    _serverUrl = url.isEmpty ? defaultServerUrl : url;
+    await _prefs.setString(_kServerUrl, _serverUrl);
+    notifyListeners();
+  }
+
+  void setUsageAccess(bool granted) {
+    if (hasUsageAccess != granted) {
+      hasUsageAccess = granted;
+      notifyListeners();
+    }
+  }
+}
