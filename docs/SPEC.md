@@ -173,6 +173,70 @@ multi_run_logs/
   对已确认/已完成的远程记录显示"远程"小标记。
 - BootReceiver：开机自启 RemoteService（被控端常驻）。
 
+## 6.6 实时远控（v3，本分支新增）
+
+在 §6.5 指令通道上扩展为实时控制：被控端截屏推流 + 无障碍手势注入；
+Mac 端用同一 Flutter 代码库编译出桌面应用查看与操作。
+
+### 指令类型扩展（沿用 commands 状态机/ack/TTL/重投）
+
+`type` 扩展为：`launch|home|tap|swipe|key|view_start|view_stop`。
+
+- `tap`：`{x,y}` —— 设备屏幕逻辑坐标点击（无障碍 dispatchGesture）
+- `swipe`：`{x1,y1,x2,y2,duration_ms}` —— 滑动手势
+- `key`：`{key:"back"|"home"|"recents"}` —— performGlobalAction
+- `view_start`：开始截屏推流（需已有 MediaProjection token，否则 ack
+  `skipped` + `detail:"need_consent"`，手机端弹通知引导用户在 App 内授权）
+- `view_stop`：停止推流
+
+服务端对 type 校验放宽为白名单集合；未知字段透传（args 进 JSONObject 原样存取）。
+
+### 帧中继（服务端内存，不入库）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/devices/{id}/frames?w=&h=` | 被控端推 JPEG 帧（body=image/jpeg；w/h=设备逻辑分辨率）。内存保存最新帧+时间戳，唤醒该设备的 stream 订阅者。节流入库：不写 SQLite |
+| GET | `/devices/{id}/frame` | 返回最新帧 image/jpeg；无帧或 >10s 旧 → 204 |
+| GET | `/devices/{id}/frames/stream` | `multipart/x-mixed-replace` MJPEG 流（浏览器 <img> 可直接播） |
+| POST | `/devices/{id}/meta` | body `{screen_w,screen_h,accessibility:bool,capture:bool}` 被控端状态上报，内存保存 |
+| GET | `/devices/{id}/meta` | 返回上述 meta（主控端做坐标缩放与能力显示）；无 → 404 |
+
+### /console 与 /view 页面（服务端内嵌 HTML）
+
+- `/console` 每设备追加"实时控制"按钮 → `/view?id={device_id}`。
+- `/view` 页：`<img src=/api/v1/devices/{id}/frames/stream>`；点击/拖拽换算远端坐标
+  （meta.screen_w/h ÷ 显示尺寸）→ POST tap/swipe 指令；工具条：返回/主页/最近任务/
+  开始投屏/停止投屏；显示指令 ack 结果与 meta 能力状态。
+- CONSOLE_TOKEN 非空时 /view 与 /frames*、/meta 同样校验。
+
+### Android 被控端
+
+- `RemoteAccessibilityService`（accessibility service，`canPerformGestures` +
+  `canRetrieveWindowContent`，res/xml 声明）：tap/swipe→dispatchGesture，
+  key→performGlobalAction(BACK/HOME/RECENTS)。未启用时执行 ack
+  `failed accessibility_off`。服务启用状态上报 meta。
+- `CaptureService`：FGS `mediaProjection` 类型 + `FOREGROUND_SERVICE_MEDIA_PROJECTION`
+  权限。持有 MediaProjection token（companion 静态，随进程存活）→ ImageReader
+  （宽≤720px 等比）→ JPEG(质量~70) → POST frames（默认 ~3fps）。
+- MediaProjection token 只能由 App 内 Activity `createScreenCaptureIntent` 用户点同意
+  获得：设置页加"开启实时投屏"按钮走授权流；token 存活期间 view_start 即推流。
+- RemoteService 分发新指令类型；进程重启后 token 失效 → view_start 回
+  `skipped need_consent`。
+- Manifest：accessibility service + BIND_ACCESSIBILITY_SERVICE permission、
+  CaptureService + mediaProjection FGS 类型 + FOREGROUND_SERVICE_MEDIA_PROJECTION。
+
+### macOS 主控端（同代码库 Flutter 桌面）
+
+- `flutter config --enable-macos-desktop`；macos 工程 entitlements 加
+  `com.apple.security.network.client`；Info.plist 加 ATS `NSAllowsArbitraryLoads`
+  （内网 HTTP 工具）。
+- `native_channel.dart` 所有 MethodChannel 调用包 `Platform.isAndroid` 或捕获
+  MissingPluginException，桌面端不崩。
+- 新增 RemoteViewerPage：设备选择 → ~4fps 轮 `GET /frame`（Image.memory gapless
+  显示）→ 点击/拖拽手势按 meta 屏幕尺寸换算远端坐标 → POST tap/swipe/key；
+  侧边栏显示设备 meta（分辨率/无障碍/投屏状态）与指令 ack。
+- macOS 下主界面只显示"总览+远控"入口（今日打卡/监控管理是 Android 语义，桌面隐藏）。
+
 ## 7. 验收标准（DoD）
 
 - [ ] `docker compose -f server/docker-compose.yml up --build` 可启动，health 通过。

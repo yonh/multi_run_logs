@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,8 @@ import '../core/api.dart';
 import '../core/commands.dart';
 import '../core/models.dart';
 import '../state/providers.dart';
+import 'remote_viewer_page.dart';
+import 'settings_page.dart';
 
 /// 总览（master）页：GET /api/v1/summary，按设备分组展示。
 /// SPEC 未规定确切响应结构，这里做宽容解析：
@@ -18,8 +22,32 @@ class OverviewPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final summary = ref.watch(summaryProvider);
+    final desktop = !kIsWeb && Platform.isMacOS;
     return Scaffold(
-      appBar: AppBar(title: const Text('总览')),
+      appBar: AppBar(
+        title: const Text('总览'),
+        actions: [
+          if (desktop) ...[
+            // macOS 主控端：总览页提供"远控"入口（SPEC §6.6）。
+            IconButton(
+              tooltip: '实时远控',
+              icon: const Icon(Icons.cast_connected),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(
+                    builder: (_) => const RemoteViewerPage()),
+              ),
+            ),
+            // 桌面 shell 无设置 tab，这里保留入口以便配置服务端地址。
+            IconButton(
+              tooltip: '设置',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SettingsPage()),
+              ),
+            ),
+          ],
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: () async => ref.invalidate(summaryProvider),
         child: summary.when(

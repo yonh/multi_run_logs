@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 
 import 'api.dart';
@@ -32,6 +34,10 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
   bool _appsDirty = true; // 首次同步必推一次清单
   bool _recordsDirty = false;
   bool _inited = false;
+  // sqflite 只支持 Android/iOS；桌面端（macOS 主控）无本地库，
+  // 首次 db 访问抛 MissingPluginException 时降级为纯内存（_dbOk=false）。
+  bool _dbOk = true;
+  bool get _platformSupported => !kIsWeb && Platform.isAndroid;
   Timer? _pollTimer;
 
   static const pollInterval = Duration(seconds: 30);
@@ -40,10 +46,17 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
     if (_inited) return;
     _inited = true;
     WidgetsBinding.instance.addObserver(this);
-    apps = await db.loadTrackedApps();
-    await _loadToday();
-    await db.pruneRecordsBefore(
-        dateStr(DateTime.now().subtract(const Duration(days: 30))));
+    try {
+      apps = await db.loadTrackedApps();
+      await _loadToday();
+      await db.pruneRecordsBefore(
+          dateStr(DateTime.now().subtract(const Duration(days: 30))));
+    } catch (_) {
+      // 桌面端无 sqflite 插件：内存态继续（远控/总览不依赖本地库）。
+      _dbOk = false;
+      apps = [];
+      records = {};
+    }
     notifyListeners();
     await refreshUsageAccess();
     await ensureRemoteService();
@@ -92,6 +105,8 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
 
   /// 轮询当日前台事件并重算 open_count（幂等全量重算，不重复计数）。
   Future<void> pollUsage() async {
+    // 桌面端无 UsageStats/本地库语义，直接跳过。
+    if (!_platformSupported || !_dbOk) return;
     await _ensureDate();
     if (!settings.hasUsageAccess) {
       await refreshUsageAccess();
@@ -145,8 +160,9 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
     return changed;
   }
 
-  /// 按设置开关启动/停止被控端远程指令前台服务。
+  /// 按设置开关启动/停止被控端远程指令前台服务（仅 Android 有意义）。
   Future<void> ensureRemoteService() async {
+    if (!_platformSupported) return;
     if (settings.remoteEnabled) {
       await native.startRemoteService();
     } else {
@@ -174,7 +190,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
     if (r.status == CheckStatus.confirmed) return;
     applyConfirm(r, DateTime.now());
     records[packageName] = r;
-    await db.upsertRecord(r);
+    if (_dbOk) await db.upsertRecord(r);
     _recordsDirty = true;
     notifyListeners();
     unawaited(syncNow());
@@ -189,7 +205,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
     final t = TrackedApp(
         packageName: app.packageName, label: app.label, sortOrder: maxOrder + 1);
     apps = [...apps, t];
-    await db.upsertTrackedApp(t);
+    if (_dbOk) await db.upsertTrackedApp(t);
     _appsDirty = true;
     notifyListeners();
     unawaited(syncNow());
@@ -198,7 +214,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> removeApp(String packageName) async {
     apps = apps.where((a) => a.packageName != packageName).toList();
     records.remove(packageName);
-    await db.deleteTrackedApp(packageName);
+    if (_dbOk) await db.deleteTrackedApp(packageName);
     _appsDirty = true;
     notifyListeners();
     unawaited(syncNow());
@@ -209,7 +225,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
         orElse: () => TrackedApp(packageName: packageName, label: ''));
     if (a.label.isEmpty) return;
     a.mode = mode;
-    await db.upsertTrackedApp(a);
+    if (_dbOk) await db.upsertTrackedApp(a);
     _appsDirty = true;
     notifyListeners();
     unawaited(syncNow());
@@ -220,7 +236,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
         orElse: () => TrackedApp(packageName: packageName, label: ''));
     if (a.label.isEmpty) return;
     a.enabled = enabled;
-    await db.upsertTrackedApp(a);
+    if (_dbOk) await db.upsertTrackedApp(a);
     _appsDirty = true;
     notifyListeners();
     unawaited(syncNow());

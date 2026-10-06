@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -79,6 +80,19 @@ class MainActivity : FlutterActivity() {
             }
             "isRemoteServiceRunning" -> result.success(RemoteService.running)
             "consumeRemoteMarks" -> result.success(RemoteService.drainRemoteMarks(this))
+            // ---------- 实时远控（SPEC §6.6） ----------
+            "isAccessibilityEnabled" -> result.success(isAccessibilityEnabled())
+            "openAccessibilitySettings" -> {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                result.success(true)
+            }
+            "requestScreenCapture" -> requestScreenCapture(result)
+            "isScreenCaptureGranted" -> result.success(CaptureService.hasToken)
+            "isCapturing" -> result.success(CaptureService.running)
+            "stopScreenCapture" -> {
+                stopService(CaptureService.startIntent(this))
+                result.success(true)
+            }
             else -> result.notImplemented()
         }
     }
@@ -175,8 +189,64 @@ class MainActivity : FlutterActivity() {
         return true
     }
 
+    // ---------- 实时远控（SPEC §6.6） ----------
+
+    /**
+     * 无障碍服务是否已被用户启用：查 Settings.Secure.enabled_accessibility_services
+     * 是否包含本服务的 "package/ClassName" 条目；同进程时 companion
+     * instance 非空也可直接判定。
+     */
+    private fun isAccessibilityEnabled(): Boolean {
+        if (RemoteAccessibilityService.isEnabled) return true
+        val enabled = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: return false
+        val self = "$packageName/${RemoteAccessibilityService::class.java.name}"
+        return enabled.split(':').any { it.equals(self, ignoreCase = true) }
+    }
+
+    /**
+     * 发起 MediaProjection 系统授权框；结果在 onActivityResult 回传。
+     * 授权成功后 token 存 CaptureService companion 并顺带直接开始投屏。
+     */
+    private var pendingCaptureResult: MethodChannel.Result? = null
+
+    private fun requestScreenCapture(result: MethodChannel.Result) {
+        if (pendingCaptureResult != null) {
+            result.error("busy", "screen capture request already in flight", null)
+            return
+        }
+        pendingCaptureResult = result
+        val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                as MediaProjectionManager
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQUEST_SCREEN_CAPTURE)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SCREEN_CAPTURE) return
+        val pending = pendingCaptureResult
+        pendingCaptureResult = null
+        if (resultCode == RESULT_OK && data != null) {
+            CaptureService.projectionResultCode = resultCode
+            CaptureService.projectionData = data
+            // 顺带直接启动投屏（用户点"开启实时投屏"的预期行为）。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(CaptureService.startIntent(this))
+            } else {
+                @Suppress("DEPRECATION")
+                startService(CaptureService.startIntent(this))
+            }
+            pending?.success(true)
+        } else {
+            pending?.success(false)
+        }
+    }
+
     companion object {
         private const val REQUEST_POST_NOTIFICATIONS = 7001
+        private const val REQUEST_SCREEN_CAPTURE = 7002
     }
 
     /**

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
@@ -109,20 +110,99 @@ class ApiClient {
           'X-Admin-Token': adminToken,
       };
 
+  /// GET /devices  所有设备列表（宽容解析：{devices:[...]} 或直接 [...]）。
+  Future<List<RemoteDevice>> getDevices() async {
+    final r = await _client
+        .get(_u('/devices'), headers: _headers)
+        .timeout(const Duration(seconds: 8));
+    if (r.statusCode >= 400) _decode(r); // throws
+    final j = jsonDecode(r.body);
+    final raw = j is Map ? (j['devices'] ?? j['data']) : j;
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => RemoteDevice.fromJson(Map<String, dynamic>.from(e)))
+        .where((d) => d.deviceId.isNotEmpty)
+        .toList();
+  }
+
   /// POST /devices/{targetDeviceId}/commands  下发指令（201 → RemoteCommand）。
+  /// [args]：§6.6 扩展参数（tap/swipe/key），嵌套进 args 并平铺顶层。
   Future<RemoteCommand> postCommand(
     String targetDeviceId, {
     required String type,
     String? packageName,
+    Map<String, dynamic>? args,
     String? adminToken,
   }) async {
     final r = await _client
         .post(_u('/devices/$targetDeviceId/commands'),
             headers: _headersWithToken(adminToken),
-            body: jsonEncode(commandRequestBody(type, packageName: packageName)))
+            body: jsonEncode(commandRequestBody(type,
+                packageName: packageName, args: args)))
         .timeout(const Duration(seconds: 8));
     return RemoteCommand.fromJson(_decode(r));
   }
+
+  // ---------- 实时远控（SPEC §6.6） ----------
+
+  /// GET /devices/{id}/meta  被控端能力快照；无 meta（404）→ null。
+  Future<DeviceMeta?> getMeta(String targetDeviceId) async {
+    try {
+      final r = await _client
+          .get(_u('/devices/$targetDeviceId/meta'), headers: _headers)
+          .timeout(const Duration(seconds: 5));
+      if (r.statusCode == 404) return null;
+      if (r.statusCode >= 400) _decode(r); // throws
+      final j = jsonDecode(r.body);
+      if (j is! Map) return null;
+      return DeviceMeta.fromJson(Map<String, dynamic>.from(j));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// GET /devices/{id}/frame  最新 JPEG 帧；无帧/过期（204）→ null。
+  Future<Uint8List?> getFrame(String targetDeviceId) async {
+    try {
+      final r = await _client
+          .get(_u('/devices/$targetDeviceId/frame'), headers: _headers)
+          .timeout(const Duration(seconds: 5));
+      if (r.statusCode == 200) return r.bodyBytes;
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 便捷封装：远端 tap（坐标在 meta.screen_w/h 空间）。
+  Future<RemoteCommand> postTap(String targetDeviceId, double x, double y) =>
+      postCommand(targetDeviceId, type: 'tap', args: {'x': x, 'y': y});
+
+  /// 便捷封装：远端 swipe。
+  Future<RemoteCommand> postSwipe(
+    String targetDeviceId,
+    double x1,
+    double y1,
+    double x2,
+    double y2, {
+    int durationMs = 300,
+  }) =>
+      postCommand(targetDeviceId, type: 'swipe', args: {
+        'x1': x1,
+        'y1': y1,
+        'x2': x2,
+        'y2': y2,
+        'duration_ms': durationMs,
+      });
+
+  /// 便捷封装：远端按键（back/home/recents）。
+  Future<RemoteCommand> postKey(String targetDeviceId, String key) =>
+      postCommand(targetDeviceId, type: 'key', args: {'key': key});
+
+  /// 便捷封装：开始/停止投屏。
+  Future<RemoteCommand> postViewControl(String targetDeviceId, bool start) =>
+      postCommand(targetDeviceId, type: start ? 'view_start' : 'view_stop');
 
   /// GET /devices/{targetDeviceId}/commands?state=&limit=  主控端查历史/进度。
   Future<List<RemoteCommand>> getCommands(
@@ -155,6 +235,25 @@ class ApiClient {
       return false;
     }
   }
+}
+
+/// GET /devices 返回的一台设备（宽容解析：device_id 或 id）。
+class RemoteDevice {
+  final String deviceId;
+  final String name;
+  final DateTime? lastSeenAt;
+
+  const RemoteDevice({
+    required this.deviceId,
+    required this.name,
+    this.lastSeenAt,
+  });
+
+  factory RemoteDevice.fromJson(Map<String, dynamic> j) => RemoteDevice(
+        deviceId: j['device_id'] as String? ?? j['id'] as String? ?? '',
+        name: j['name'] as String? ?? '未命名设备',
+        lastSeenAt: parseIso(j['last_seen_at'] as String?),
+      );
 }
 
 class ApiException implements Exception {

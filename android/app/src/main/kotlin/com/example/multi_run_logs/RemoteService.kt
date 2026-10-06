@@ -4,6 +4,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -13,6 +14,8 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
@@ -34,6 +37,7 @@ class RemoteService : Service() {
     companion object {
         const val CHANNEL_ID = "remote_service"
         const val NOTIFICATION_ID = 42
+        private const val CONSENT_NOTIFICATION_ID = 44
         private const val PREFS_FLUTTER = "FlutterSharedPreferences"
         private const val PREFS_SERVICE = "remote_service"
         private const val PREFS_MARKS = "remote_marks"
@@ -139,6 +143,7 @@ class RemoteService : Service() {
         while (!stopped && deviceId() == null) {
             Thread.sleep(10_000)
         }
+        reportMetaIfChanged(force = true) // 启动即上报一次能力快照
         while (!stopped) {
             try {
                 pollOnce()
@@ -153,6 +158,7 @@ class RemoteService : Service() {
 
     private fun pollOnce() {
         val id = deviceId() ?: return
+        reportMetaIfChanged()
         val sp = getSharedPreferences(PREFS_SERVICE, MODE_PRIVATE)
         val afterId = sp.getLong("after_id", 0L)
         val url = serverBase() +
@@ -176,7 +182,35 @@ class RemoteService : Service() {
         if (maxId != afterId) sp.edit().putLong("after_id", maxId).apply()
     }
 
+    // ---------- meta 上报（SPEC §6.6：分辨率/无障碍/投屏状态） ----------
+
+    @Volatile
+    private var lastMetaSignature: String? = null
+
+    /** 屏幕能力快照变化时 POST /devices/{id}/meta（启动时强制一次）。 */
+    private fun reportMetaIfChanged(force: Boolean = false) {
+        val id = deviceId() ?: return
+        val metrics = resources.displayMetrics
+        val accessibility = RemoteAccessibilityService.isEnabled
+        val capture = CaptureService.running
+        val signature =
+            "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture"
+        if (!force && signature == lastMetaSignature) return
+        lastMetaSignature = signature
+        val body = JSONObject().apply {
+            put("screen_w", metrics.widthPixels)
+            put("screen_h", metrics.heightPixels)
+            put("accessibility", accessibility)
+            put("capture", capture)
+        }.toString()
+        httpPostJson("${serverBase()}/api/v1/devices/$id/meta", body)
+    }
+
     // ---------- 指令执行 ----------
+
+    /** 指令参数：优先取 args 子对象，缺省退回顶层字段（兼容透传实现）。 */
+    private fun argsOf(cmd: JSONObject): JSONObject =
+        cmd.optJSONObject("args") ?: cmd
 
     private fun processCommand(cmdId: Long, cmd: JSONObject) {
         val device = deviceId() ?: return
@@ -186,6 +220,25 @@ class RemoteService : Service() {
         if (km.isDeviceLocked) {
             ack(device, cmdId, "skipped", "device_locked")
             return
+        }
+        // §6.6 实时控制类指令先分流；launch/home 走原有路径。
+        when (type) {
+            "tap", "swipe" -> {
+                processGesture(device, cmdId, type, argsOf(cmd))
+                return
+            }
+            "key" -> {
+                processKey(device, cmdId, argsOf(cmd))
+                return
+            }
+            "view_start" -> {
+                processViewStart(device, cmdId)
+                return
+            }
+            "view_stop" -> {
+                processViewStop(device, cmdId)
+                return
+            }
         }
         ack(device, cmdId, "accepted")
         val target = when (type) {
@@ -221,6 +274,130 @@ class RemoteService : Service() {
             }
         }
         ack(device, cmdId, "failed", "no_foreground_event")
+    }
+
+    // ---------- §6.6 手势/按键/投屏指令 ----------
+
+    /** tap {x,y} / swipe {x1,y1,x2,y2,duration_ms} → 无障碍手势注入。 */
+    private fun processGesture(
+        device: String,
+        cmdId: Long,
+        type: String,
+        args: JSONObject,
+    ) {
+        if (!RemoteAccessibilityService.isEnabled) {
+            ack(device, cmdId, "failed", "accessibility_off")
+            return
+        }
+        ack(device, cmdId, "accepted")
+        val ok = if (type == "tap") {
+            val x = args.optDouble("x", Double.NaN)
+            val y = args.optDouble("y", Double.NaN)
+            if (x.isNaN() || y.isNaN()) {
+                ack(device, cmdId, "failed", "bad_args")
+                return
+            }
+            RemoteAccessibilityService.tap(x.toFloat(), y.toFloat())
+        } else {
+            val x1 = args.optDouble("x1", Double.NaN)
+            val y1 = args.optDouble("y1", Double.NaN)
+            val x2 = args.optDouble("x2", Double.NaN)
+            val y2 = args.optDouble("y2", Double.NaN)
+            if (x1.isNaN() || y1.isNaN() || x2.isNaN() || y2.isNaN()) {
+                ack(device, cmdId, "failed", "bad_args")
+                return
+            }
+            val durationMs = args.optLong("duration_ms", 300L)
+            RemoteAccessibilityService.swipe(
+                x1.toFloat(), y1.toFloat(), x2.toFloat(), y2.toFloat(), durationMs
+            )
+        }
+        if (ok) {
+            ack(device, cmdId, "done")
+        } else {
+            ack(device, cmdId, "failed", "gesture_cancelled")
+        }
+    }
+
+    /** key {key:"back"|"home"|"recents"} → performGlobalAction。 */
+    private fun processKey(device: String, cmdId: Long, args: JSONObject) {
+        if (!RemoteAccessibilityService.isEnabled) {
+            ack(device, cmdId, "failed", "accessibility_off")
+            return
+        }
+        val key = args.optString("key", "")
+        if (key !in setOf("back", "home", "recents")) {
+            ack(device, cmdId, "failed", "bad_args")
+            return
+        }
+        ack(device, cmdId, "accepted")
+        val ok = RemoteAccessibilityService.key(key)
+        ack(device, cmdId, if (ok) "done" else "failed", if (ok) null else "global_action_failed")
+    }
+
+    /** view_start：已有 MediaProjection token → 启 CaptureService，首帧发出后 ack done。 */
+    private fun processViewStart(device: String, cmdId: Long) {
+        if (!CaptureService.hasToken) {
+            // token 只在 App 内经系统授权框获得；通知引导用户打开 App 授权。
+            ack(device, cmdId, "skipped", "need_consent")
+            notifyConsentNeeded()
+            return
+        }
+        ack(device, cmdId, "accepted")
+        if (!CaptureService.running) {
+            CaptureService.firstFrameLatch = CountDownLatch(1)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(CaptureService.startIntent(this))
+            } else {
+                @Suppress("DEPRECATION")
+                startService(CaptureService.startIntent(this))
+            }
+        }
+        val firstFrame = CaptureService.firstFrameLatch.await(10, TimeUnit.SECONDS)
+        reportMetaIfChanged()
+        if (firstFrame) {
+            ack(device, cmdId, "done")
+        } else {
+            ack(device, cmdId, "failed", "no_frame")
+        }
+    }
+
+    /** view_stop：停止投屏。 */
+    private fun processViewStop(device: String, cmdId: Long) {
+        ack(device, cmdId, "accepted")
+        if (CaptureService.running) {
+            stopService(CaptureService.startIntent(this))
+            // 等 onDestroy 落 running=false（最长 2s），保证 meta 准确。
+            val deadline = System.currentTimeMillis() + 2_000
+            while (CaptureService.running && System.currentTimeMillis() < deadline) {
+                sleepQuiet(100)
+            }
+        }
+        reportMetaIfChanged()
+        ack(device, cmdId, "done")
+    }
+
+    /** view_start 无 token 时发本地通知，引导用户在 App 内完成投屏授权。 */
+    private fun notifyConsentNeeded() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            ?: return
+        val pi = PendingIntent.getActivity(
+            this, 0, launch,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("打卡追踪需要投屏授权")
+            .setContentText("远程查看屏幕须在 App 内授权，点击打开后在设置页开启实时投屏")
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        try {
+            nm.notify(CONSENT_NOTIFICATION_ID, n)
+        } catch (_: Exception) {
+        }
     }
 
     /** [sinceMs] 之后 target 是否出现过 ACTIVITY_RESUMED。 */
@@ -299,7 +476,15 @@ class RemoteService : Service() {
             if (detail != null) put("detail", detail)
             if (evidence != null) put("evidence", evidence)
         }.toString()
-        val url = "${serverBase()}/api/v1/devices/$device/commands/$cmdId/ack"
+        httpPostJson(
+            "${serverBase()}/api/v1/devices/$device/commands/$cmdId/ack",
+            body,
+        )
+        // ack 失败不重试（下次重投会被去重拦住终态）
+    }
+
+    /** 简单 POST JSON（无响应体需求），失败静默。 */
+    private fun httpPostJson(url: String, body: String) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -307,9 +492,9 @@ class RemoteService : Service() {
             conn.readTimeout = 10_000
             conn.doOutput = true
             conn.setRequestProperty("Content-Type", "application/json")
-            conn.setRequestProperty("X-Device-Id", device)
+            conn.setRequestProperty("X-Device-Id", deviceId() ?: "")
             OutputStreamWriter(conn.outputStream).use { it.write(body) }
-            conn.responseCode // 触发请求；ack 失败不重试（下次重投会被去重拦住终态）
+            conn.responseCode
         } catch (_: Exception) {
         } finally {
             conn.disconnect()

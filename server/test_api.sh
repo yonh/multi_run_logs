@@ -32,6 +32,11 @@ jget() { # json path (python one-liner)
   python3 -c "import sys,json;d=json.load(sys.stdin);print(eval(sys.argv[1]))" "$2" <<<"$1" 2>/dev/null
 }
 
+has_bytes() { # file ascii-token —— 二进制安全的子串判断（JPEG 帧含非 UTF-8 字节）
+  python3 -c "import sys;print('true' if sys.argv[2].encode() in open(sys.argv[1],'rb').read() else 'false')" \
+    "$1" "$2" 2>/dev/null
+}
+
 # 定位服务端二进制（共享 CARGO_TARGET_DIR 时 target/ 不在 server/ 下）。
 resolve_bin() {
   local name="multi_run_logs_server" cand td
@@ -265,7 +270,197 @@ check "console 无外部资源引用" "$(grep -qE 'src="https?:|href="https?:|cd
 check "console 已注入 token 变量" "$(grep -qE 'const ADMIN_TOKEN = (""|"[^"]+");' "$TMP_DIR/console.html" && echo true || echo false)"
 check "console 占位符已全部替换" "$(grep -q '__CONSOLE_TOKEN__' "$TMP_DIR/console.html" && echo false || echo true)"
 
-echo "== 短 TTL / 重投 / token 校验（临时实例 COMMAND_TTL_SECS=6 RETRY=3） =="
+# ===================== §6.6 实时远控 =====================
+
+DEV3="dev-cccc-$RUN_ID"   # 指令类型/参数校验用
+DEVF="dev-ffff-$RUN_ID"   # 帧中继用
+DEVS="dev-ssss-$RUN_ID"   # stream 订阅后推帧用
+DEVM="dev-mmmm-$RUN_ID"   # meta 往返用
+req PUT "/devices/$DEV3" '{"name":"实时机"}' >/dev/null
+req PUT "/devices/$DEVF" '{"name":"推流机"}' >/dev/null
+req PUT "/devices/$DEVM" '{"name":"meta机"}' >/dev/null
+
+post_cmd() { # device body
+  curl -s -X POST "$BASE/api/v1/devices/$1/commands" -H "X-Device-Id: $1" \
+    -H 'Content-Type: application/json' -d "$2"
+}
+cmd_code() { # device body
+  curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$1/commands" \
+    -H "X-Device-Id: $1" -H 'Content-Type: application/json' -d "$2"
+}
+
+echo "== §6.6 指令：类型白名单 + 参数透传 =="
+R=$(post_cmd "$DEV3" '{"type":"tap","x":120,"y":640}')
+check "tap = 201" "$([ "$(jget "$R" "(d['type'],d['status'])")" = "('tap', 'pending')" ] && echo true || echo false)"
+check "tap 参数 x/y 原样透传" "$([ "$(jget "$R" "(d['args']['x'],d['args']['y'])")" = "(120, 640)" ] && echo true || echo false)"
+TAP_ID=$(jget "$R" "d['id']")
+R=$(post_cmd "$DEV3" '{"type":"swipe","x1":10,"y1":20,"x2":110,"y2":220,"duration_ms":350}')
+check "swipe = 201 且四点+duration 透传" "$([ "$(jget "$R" "(d['args']['x1'],d['args']['y1'],d['args']['x2'],d['args']['y2'],d['args']['duration_ms'])")" = "(10, 20, 110, 220, 350)" ] && echo true || echo false)"
+for k in back home recents; do
+  R=$(post_cmd "$DEV3" "{\"type\":\"key\",\"key\":\"$k\"}")
+  check "key=$k = 201 且 key 透传" "$([ "$(jget "$R" "d['args']['key']")" = "$k" ] && echo true || echo false)"
+done
+R=$(post_cmd "$DEV3" '{"type":"view_start"}')
+check "view_start = 201 且无参数" "$([ "$(jget "$R" "(d['type'],d['args'])")" = "('view_start', {})" ] && echo true || echo false)"
+R=$(post_cmd "$DEV3" '{"type":"view_stop"}')
+check "view_stop = 201 且无参数" "$([ "$(jget "$R" "(d['type'],d['args'])")" = "('view_stop', {})" ] && echo true || echo false)"
+R=$(post_cmd "$DEV3" '{"type":"tap","x":5,"y":6,"note":"透传未知字段"}')
+check "未知参数一并原样透传" "$([ "$(jget "$R" "(d['args']['x'],d['args']['note'])")" = "(5, '透传未知字段')" ] && echo true || echo false)"
+# Flutter 主控端 commandRequestBody：args 嵌套 + 平铺，两种形状都要归一到 args
+R=$(post_cmd "$DEV3" '{"type":"tap","args":{"x":88,"y":99},"x":88,"y":99}')
+check "args 嵌套+平铺（Flutter 客户端形状）归一透传" "$([ "$(jget "$R" "(d['args']['x'],d['args']['y'])")" = "(88, 99)" ] && echo true || echo false)"
+R=$(post_cmd "$DEV3" '{"type":"swipe","args":{"x1":1,"y1":2,"x2":3,"y2":4,"duration_ms":250}}')
+check "args 嵌套 swipe 也通过校验并透传" "$([ "$(jget "$R" "d['args']['duration_ms']")" = "250" ] && echo true || echo false)"
+CODE=$(cmd_code "$DEV3" '{"type":"tap","args":{"x":"bad","y":1}}')
+check "args 嵌套里的非法参数同样 = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+R=$(post_cmd "$DEV3" '{"type":"home"}')
+check "home 仍受支持（§6.5 兼容）" "$([ "$(jget "$R" "d['type']")" = "home" ] && echo true || echo false)"
+
+echo "== §6.6 指令：非法 type/参数 = 400 =="
+check "未知 type = 400" "$([ "$(cmd_code "$DEV3" '{"type":"screen_capture"}')" = "400" ] && echo true || echo false)"
+check "type 大小写不匹配 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"TAP","x":1,"y":2}')" = "400" ] && echo true || echo false)"
+check "缺 type = 400" "$([ "$(cmd_code "$DEV3" '{"x":1,"y":2}')" = "400" ] && echo true || echo false)"
+check "tap 缺 y = 400" "$([ "$(cmd_code "$DEV3" '{"type":"tap","x":1}')" = "400" ] && echo true || echo false)"
+check "tap 缺 x = 400" "$([ "$(cmd_code "$DEV3" '{"type":"tap","y":1}')" = "400" ] && echo true || echo false)"
+check "tap x 非数值 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"tap","x":"12","y":2}')" = "400" ] && echo true || echo false)"
+check "tap y 为 null = 400" "$([ "$(cmd_code "$DEV3" '{"type":"tap","x":1,"y":null}')" = "400" ] && echo true || echo false)"
+check "swipe 缺 duration_ms = 400" "$([ "$(cmd_code "$DEV3" '{"type":"swipe","x1":1,"y1":2,"x2":3,"y2":4}')" = "400" ] && echo true || echo false)"
+check "swipe 缺坐标 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"swipe","x1":1,"duration_ms":100}')" = "400" ] && echo true || echo false)"
+check "swipe duration 非数值 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"swipe","x1":1,"y1":2,"x2":3,"y2":4,"duration_ms":"快"}')" = "400" ] && echo true || echo false)"
+check "key 缺 key = 400" "$([ "$(cmd_code "$DEV3" '{"type":"key"}')" = "400" ] && echo true || echo false)"
+check "key 非法枚举 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"key","key":"power"}')" = "400" ] && echo true || echo false)"
+check "key 非字符串 = 400" "$([ "$(cmd_code "$DEV3" '{"type":"key","key":7}')" = "400" ] && echo true || echo false)"
+check "launch 缺 package_name = 400（仍必填）" "$([ "$(cmd_code "$DEV3" '{"type":"launch"}')" = "400" ] && echo true || echo false)"
+check "非法参数不产生指令（仍为 0 条 pending tap 之外）" "$( [ "$(jget "$(req GET "/devices/$DEV3/commands?state=pending&limit=50")" "len([c for c in d['commands'] if c['type'] in ('TAP','screen_capture')])")" = "0" ] && echo true || echo false)"
+
+echo "== §6.6 指令：长轮询透传给被控端 =="
+R=$(curl -s "$BASE/api/v1/devices/$DEV3/commands?after_id=0&limit=20" -H "X-Device-Id: $DEV3")
+check "长轮询拉到 tap 指令" "$([ "$(jget "$R" "[c['type'] for c in d['commands'] if c['id']==$TAP_ID]")" = "['tap']" ] && echo true || echo false)"
+check "长轮询带回 tap 参数" "$([ "$(jget "$R" "[(c['args']['x'],c['args']['y']) for c in d['commands'] if c['id']==$TAP_ID]")" = "[(120, 640)]" ] && echo true || echo false)"
+R=$(post_cmd "$DEV3" '{"type":"key","key":"back"}')
+KID=$(jget "$R" "d['id']")
+curl -s -o /dev/null -X POST "$BASE/api/v1/devices/$DEV3/commands/$KID/ack" -H 'Content-Type: application/json' -d '{"status":"done"}'
+R=$(req GET "/devices/$DEV3/commands?limit=3")
+check "key 指令 ack 后状态为 done" "$([ "$(jget "$R" "[c['status'] for c in d['commands'] if c['id']==$KID]")" = "['done']" ] && echo true || echo false)"
+
+echo "== §6.6 帧中继 =="
+# 造两份带可识别内容的 JPEG（SOI/EOI 标记 + 载荷），用于字节级比对。
+printf '\xff\xd8\xff\xe0MRLFRAME-%s-AAA\xff\xd9' "$RUN_ID" > "$TMP_DIR/frame_a.jpg"
+printf '\xff\xd8\xff\xe0MRLFRAME-%s-BBB\xff\xd9' "$RUN_ID" > "$TMP_DIR/frame_b.jpg"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/devices/$DEVF/frame" -H "X-Device-Id: $DEVF")
+check "无帧时 GET /frame = 204" "$([ "$CODE" = "204" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVF/frames" \
+  -H "X-Device-Id: $DEVF" -H 'Content-Type: image/jpeg' --data-binary '')
+check "POST /frames 空 body = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVF/frames?w=720&h=1600" -H "X-Device-Id: $DEVF" \
+  -H 'Content-Type: image/jpeg' --data-binary @"$TMP_DIR/frame_a.jpg")
+check "POST /frames = 200 并回显字节数/分辨率" "$([ "$(jget "$R" "(d['ok'],d['w'],d['h'])")" = "(True, 720, 1600)" ] \
+  && [ "$(jget "$R" "d['bytes']")" = "$(wc -c < "$TMP_DIR/frame_a.jpg" | tr -d ' ')" ] && echo true || echo false)"
+CODE=$(curl -s -o "$TMP_DIR/frame_get.jpg" -w '%{http_code}' -D "$TMP_DIR/frame_get.h" "$BASE/api/v1/devices/$DEVF/frame" -H "X-Device-Id: $DEVF")
+check "GET /frame = 200 且 Content-Type image/jpeg" "$([ "$CODE" = "200" ] && grep -qi '^content-type: image/jpeg' "$TMP_DIR/frame_get.h" && echo true || echo false)"
+check "GET /frame 字节与推入的帧完全一致" "$(cmp -s "$TMP_DIR/frame_a.jpg" "$TMP_DIR/frame_get.jpg" && echo true || echo false)"
+check "GET /frame 响应头带逻辑分辨率" "$(grep -qi '^x-frame-w: 720' "$TMP_DIR/frame_get.h" && grep -qi '^x-frame-h: 1600' "$TMP_DIR/frame_get.h" && echo true || echo false)"
+# 只留最新一帧
+curl -s -o /dev/null -X POST "$BASE/api/v1/devices/$DEVF/frames?w=720&h=1600" -H "X-Device-Id: $DEVF" \
+  -H 'Content-Type: image/jpeg' --data-binary @"$TMP_DIR/frame_b.jpg"
+curl -s -o "$TMP_DIR/frame_latest.jpg" "$BASE/api/v1/devices/$DEVF/frame" -H "X-Device-Id: $DEVF"
+check "再推一帧后 GET /frame 返回最新帧" "$(cmp -s "$TMP_DIR/frame_b.jpg" "$TMP_DIR/frame_latest.jpg" && echo true || echo false)"
+
+echo "== §6.6 MJPEG 流 =="
+curl -s -D "$TMP_DIR/stream.h" -o "$TMP_DIR/stream.bin" --max-time 10 \
+  "$BASE/api/v1/devices/$DEVF/frames/stream?timeout=2" -H "X-Device-Id: $DEVF"
+check "stream 响应 = multipart/x-mixed-replace" "$(grep -qi '^content-type: multipart/x-mixed-replace' "$TMP_DIR/stream.h" && echo true || echo false)"
+check "stream 首帧即最新帧" "$(has_bytes "$TMP_DIR/stream.bin" "MRLFRAME-$RUN_ID-BBB")"
+check "stream 分片含 boundary 与 Content-Type: image/jpeg" "$(grep -aq -- '--mrlframeboundary' "$TMP_DIR/stream.bin" \
+  && grep -aq 'Content-Type: image/jpeg' "$TMP_DIR/stream.bin" && echo true || echo false)"
+check "stream 以结束边界收尾" "$(tail -c 32 "$TMP_DIR/stream.bin" | grep -aq -- '--mrlframeboundary--' && echo true || echo false)"
+check "stream 首帧字节与 GET /frame 一致" "$(has_bytes "$TMP_DIR/frame_latest.jpg" "MRLFRAME-$RUN_ID-BBB")"
+# 订阅后才推帧：验证订阅者被唤醒（该设备订阅前无任何帧）
+curl -s -o "$TMP_DIR/stream2.bin" --max-time 10 "$BASE/api/v1/devices/$DEVS/frames/stream?timeout=4" -H "X-Device-Id: $DEVS" &
+SPID=$!
+sleep 1.2
+curl -s -o /dev/null -X POST "$BASE/api/v1/devices/$DEVS/frames?w=720&h=1600" -H "X-Device-Id: $DEVS" \
+  -H 'Content-Type: image/jpeg' --data-binary @"$TMP_DIR/frame_b.jpg"
+wait $SPID
+check "订阅者被新帧唤醒并收到该帧" "$(has_bytes "$TMP_DIR/stream2.bin" "MRLFRAME-$RUN_ID-BBB")"
+# 无帧设备的流只发结束边界，不会编造帧
+curl -s -o "$TMP_DIR/stream3.bin" --max-time 6 "$BASE/api/v1/devices/dev-none-$RUN_ID/frames/stream?timeout=1" &
+SPID=$!
+wait $SPID
+check "无帧设备流为空（只有结束边界）" "$([ "$(wc -c < "$TMP_DIR/stream3.bin" | tr -d ' ')" = "22" ] && echo true || echo false)"
+# 订阅者中途断开，中继不应被卡住
+curl -s -o /dev/null --max-time 30 "$BASE/api/v1/devices/$DEVF/frames/stream" -H "X-Device-Id: $DEVF" &
+SPID=$!
+sleep 0.4
+kill $SPID 2>/dev/null
+wait $SPID 2>/dev/null
+sleep 0.3
+CODE=$(curl -s -o "$TMP_DIR/frame_after_abort.jpg" -w '%{http_code}' "$BASE/api/v1/devices/$DEVF/frame" -H "X-Device-Id: $DEVF")
+check "订阅者断开后仍能取最新帧" "$([ "$CODE" = "200" ] && cmp -s "$TMP_DIR/frame_b.jpg" "$TMP_DIR/frame_after_abort.jpg" && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVF/frames" -H "X-Device-Id: $DEVF" \
+  -H 'Content-Type: image/jpeg' --data-binary @"$TMP_DIR/frame_a.jpg")
+check "订阅者断开后仍能继续推帧" "$([ "$CODE" = "200" ] && echo true || echo false)"
+
+echo "== §6.6 帧中继不入库（不写 SQLite） =="
+req PUT "/devices/$DEVF" '{"name":"推流机"}' >/dev/null
+SEEN_A=$(seen_of "$DEVF")
+curl -s -o /dev/null -X POST "$BASE/api/v1/devices/$DEVF/frames" -H "X-Device-Id: $DEVF" \
+  -H 'Content-Type: image/jpeg' --data-binary @"$TMP_DIR/frame_b.jpg"
+SEEN_B=$(seen_of "$DEVF")
+check "推帧不写 devices.last_seen_at（节流/不落库）" "$([ "$SEEN_A" = "$SEEN_B" ] && echo true || echo false)"
+
+echo "== §6.6 meta =="
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM")
+check "未上报 meta = 404" "$([ "$CODE" = "404" ] && echo true || echo false)"
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM" -H 'Content-Type: application/json' \
+  -d '{"screen_w":1080,"screen_h":2400,"accessibility":true,"capture":false}')
+check "POST meta 回显分辨率与能力位" "$([ "$(jget "$R" "(d['meta']['screen_w'],d['meta']['screen_h'],d['meta']['accessibility'],d['meta']['capture'])")" = "(1080, 2400, True, False)" ] && echo true || echo false)"
+R=$(curl -s "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM")
+check "GET meta 往返一致" "$([ "$(jget "$R" "(d['screen_w'],d['screen_h'],d['accessibility'],d['capture'])")" = "(1080, 2400, True, False)" ] && echo true || echo false)"
+check "GET meta 带 device_id 与 updated_at" "$([ "$(jget "$R" "(d['device_id'],d['updated_at'] is not None)")" = "('$DEVM', True)" ] && echo true || echo false)"
+curl -s -o /dev/null -X POST "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM" -H 'Content-Type: application/json' \
+  -d '{"screen_w":720,"screen_h":1600,"accessibility":false,"capture":true}'
+R=$(curl -s "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM")
+check "meta 可被后续上报覆盖" "$([ "$(jget "$R" "(d['screen_w'],d['screen_h'],d['accessibility'],d['capture'])")" = "(720, 1600, False, True)" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVM/meta" -H 'Content-Type: application/json' -d '{"screen_w":"wide"}')
+check "meta 分辨率非数值 = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVM/meta" -H 'Content-Type: application/json' -d '{"screen_h":-1}')
+check "meta 分辨率非正数 = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVM/meta" -H 'Content-Type: application/json' -d '{"accessibility":"yes"}')
+check "meta 能力位非布尔 = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+
+echo "== §6.6 /view 实时控制页 =="
+CODE=$(curl -s -o "$TMP_DIR/view.html" -w '%{http_code}' "$BASE/view?id=$DEVF")
+check "GET /view?id= = 200" "$([ "$CODE" = "200" ] && echo true || echo false)"
+check "/view 注入设备 id" "$(grep -qE "const DEVICE_ID = \"$DEVF\";" "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 注入 token 变量" "$(grep -qE 'const ADMIN_TOKEN = (""|"[^"]+");' "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 占位符已全部替换" "$(grep -q '__VIEW_DEVICE_ID__\|__CONSOLE_TOKEN__' "$TMP_DIR/view.html" && echo false || echo true)"
+check "/view 内嵌 MJPEG 流地址（无外部资源）" "$(grep -q 'frames/stream' "$TMP_DIR/view.html" \
+  && grep -qE 'src="https?:|href="https?:|cdn\.' "$TMP_DIR/view.html" && echo false || echo true)"
+check "/view token 带进流 URL query" "$(grep -q "'?token=' + encodeURIComponent(ADMIN_TOKEN)" "$TMP_DIR/view.html" && echo true || echo false)"
+# 注意：模式里不要出现 "{a, b}"（bash 3.2 会在 check "$(...)" 里把它按逗号分词），故拆成无花括号的子串。
+check "/view 点击/拖拽换算坐标后发 tap/swipe" "$(grep -qF "await send('tap'" "$TMP_DIR/view.html" \
+  && grep -qF "await send('swipe'" "$TMP_DIR/view.html" \
+  && grep -qF 'x2: r.x, y2: r.y, duration_ms' "$TMP_DIR/view.html" \
+  && grep -qF 'meta.screen_w' "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 工具条：返回/主页/最近 + 开始/停止投屏" "$(grep -q "'key', {key: 'back'}" "$TMP_DIR/view.html" \
+  && grep -q "'key', {key: 'home'}" "$TMP_DIR/view.html" && grep -q "'key', {key: 'recents'}" "$TMP_DIR/view.html" \
+  && grep -q "'view_start'" "$TMP_DIR/view.html" && grep -q "'view_stop'" "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 轮询 meta 显示分辨率/无障碍/投屏" "$(grep -q "'/meta'" "$TMP_DIR/view.html" \
+  && grep -q 'screen_w' "$TMP_DIR/view.html" && grep -q 'accessibility' "$TMP_DIR/view.html" \
+  && grep -q 'capture' "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 所有请求（含 GET /meta、/frame）都带 admin token" "$(grep -qF 'opt.headers = authHeaders(opt.headers)' "$TMP_DIR/view.html" \
+  && grep -qF "headers: authHeaders()" "$TMP_DIR/view.html" \
+  && grep -qF "'X-Admin-Token'" "$TMP_DIR/view.html" && echo true || echo false)"
+check "/view 轮询指令 ack 结果角标" "$(grep -q "commands?limit=1" "$TMP_DIR/view.html" && grep -q 'showAck' "$TMP_DIR/view.html" && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/view?id=$DEVF")
+check "GET /api/v1/view 别名路由 = 200" "$([ "$CODE" = "200" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/view")
+check "GET /view 无 id 仍返回页面（提示用法）" "$([ "$CODE" = "200" ] && echo true || echo false)"
+check "console 每设备含实时控制入口" "$(grep -q '实时控制' "$TMP_DIR/console.html" \
+  && grep -q "'/view' + qs" "$TMP_DIR/console.html" && echo true || echo false)"
+
+echo "== 短 TTL / 重投 / 帧过期 / token 校验（临时实例 TTL=6 RETRY=3 FRAME_STALE=1） =="
 AUX_TOKEN="test-token-$RUN_ID"
 AUX_DEV="dev-aux-$RUN_ID"
 if AUX_BIN=$(resolve_bin) && [ -n "$AUX_BIN" ]; then
@@ -277,7 +472,7 @@ if AUX_BIN=$(resolve_bin) && [ -n "$AUX_BIN" ]; then
   ABASE="http://127.0.0.1:$AUX_PORT"
   rm -f "$TMP_DIR/aux.db"
   DB_PATH="$TMP_DIR/aux.db" PORT="$AUX_PORT" COMMAND_TTL_SECS=6 COMMAND_RETRY_SECS=3 \
-    CONSOLE_TOKEN="$AUX_TOKEN" "$AUX_BIN" > "$TMP_DIR/aux.log" 2>&1 &
+    FRAME_STALE_SECS=1 CONSOLE_TOKEN="$AUX_TOKEN" "$AUX_BIN" > "$TMP_DIR/aux.log" 2>&1 &
   AUX_PID=$!
   trap 'kill $AUX_PID 2>/dev/null' EXIT
   AUX_UP=false
@@ -319,6 +514,34 @@ if AUX_BIN=$(resolve_bin) && [ -n "$AUX_BIN" ]; then
     R=$(curl -s -H "X-Admin-Token: $AUX_TOKEN" "$ABASE/console")
     check "console 注入真实 token" "$(printf '%s' "$R" | grep -q "const ADMIN_TOKEN = \"$AUX_TOKEN\";" && echo true || echo false)"
 
+    echo "-- token 校验：§6.6 新端点 --"
+    AFRAME='\xff\xd8\xff\xe0AUXFRAME\xff\xd9'
+    check "POST /frames 无 token = 401" "$([ "$(code_of POST "/devices/$AUX_DEV/frames" "$AFRAME")" = "401" ] && echo true || echo false)"
+    check "POST /frames 错 token = 403" "$([ "$(code_of POST "/devices/$AUX_DEV/frames" "$AFRAME" -H 'X-Admin-Token: wrong')" = "403" ] && echo true || echo false)"
+    check "POST /frames ?token= 正确 = 200" "$([ "$(code_of POST "/devices/$AUX_DEV/frames?token=$AUX_TOKEN" "$AFRAME")" = "200" ] && echo true || echo false)"
+    check "POST /frames header 正确 = 200" "$([ "$(code_of POST "/devices/$AUX_DEV/frames" "$AFRAME" -H "X-Admin-Token: $AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "GET /frame 无 token = 401" "$([ "$(code_of GET "/devices/$AUX_DEV/frame")" = "401" ] && echo true || echo false)"
+    check "GET /frame 错 token = 403" "$([ "$(code_of GET "/devices/$AUX_DEV/frame" "" -H 'X-Admin-Token: wrong')" = "403" ] && echo true || echo false)"
+    check "GET /frame ?token= 正确 = 200" "$([ "$(code_of GET "/devices/$AUX_DEV/frame?token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "GET /frames/stream 无 token = 401" "$([ "$(code_of GET "/devices/$AUX_DEV/frames/stream?timeout=1")" = "401" ] && echo true || echo false)"
+    check "GET /frames/stream ?token= 正确 = 200" "$([ "$(code_of GET "/devices/$AUX_DEV/frames/stream?timeout=1&token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "POST /meta 无 token = 401" "$([ "$(code_of POST "/devices/$AUX_DEV/meta" '{"screen_w":720,"screen_h":1600,"accessibility":true,"capture":true}')" = "401" ] && echo true || echo false)"
+    check "POST /meta header 正确 = 200" "$([ "$(code_of POST "/devices/$AUX_DEV/meta" '{"screen_w":720,"screen_h":1600,"accessibility":true,"capture":true}' -H "X-Admin-Token: $AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "GET /meta 无 token = 401" "$([ "$(code_of GET "/devices/$AUX_DEV/meta")" = "401" ] && echo true || echo false)"
+    check "GET /meta ?token= 正确 = 200" "$([ "$(code_of GET "/devices/$AUX_DEV/meta?token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "GET /view 无 token = 401" "$([ "$(curl -s -o /dev/null -w '%{http_code}' "$ABASE/view?id=$AUX_DEV")" = "401" ] && echo true || echo false)"
+    check "GET /view 错 token = 403" "$([ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Admin-Token: wrong' "$ABASE/view?id=$AUX_DEV")" = "403" ] && echo true || echo false)"
+    check "GET /view ?token= 正确 = 200" "$([ "$(curl -s -o /dev/null -w '%{http_code}' "$ABASE/view?id=$AUX_DEV&token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    R=$(curl -s "$ABASE/view?id=$AUX_DEV&token=$AUX_TOKEN")
+    check "/view 注入真实 token 与设备 id" "$(printf '%s' "$R" | grep -q "const ADMIN_TOKEN = \"$AUX_TOKEN\";" \
+      && printf '%s' "$R" | grep -q "const DEVICE_ID = \"$AUX_DEV\";" && echo true || echo false)"
+
+    echo "-- 帧过期 → 204（此处 FRAME_STALE_SECS=1） --"
+    code_of POST "/devices/$AUX_DEV/frames?w=720&h=1600&token=$AUX_TOKEN" "$AFRAME" >/dev/null
+    check "刚推的帧 GET /frame = 200" "$([ "$(code_of GET "/devices/$AUX_DEV/frame?token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    sleep 1.5
+    check "帧过期后 GET /frame = 204" "$([ "$(code_of GET "/devices/$AUX_DEV/frame?token=$AUX_TOKEN")" = "204" ] && echo true || echo false)"
+
     echo "-- TTL 过期不再投递 --"
     EID=$(jget "$(areq POST "/devices/$AUX_DEV/commands?token=$AUX_TOKEN" '{"type":"launch","package_name":"com.z"}')" "d['id']")
     sleep 6.5
@@ -349,6 +572,8 @@ else
   check "找到服务端二进制用于临时实例（可设 SERVER_BIN）" false
   check "临时实例启动" false
   check "token 校验（401/403/201）" false
+  check "token 校验：§6.6 新端点" false
+  check "帧过期 → 204" false
   check "TTL 过期不再投递" false
   check "重投 attempt+1" false
 fi

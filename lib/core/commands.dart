@@ -21,10 +21,67 @@ String commandStatusText(String? status) => switch (status) {
     };
 
 /// POST /devices/{id}/commands 的请求体。
-Map<String, dynamic> commandRequestBody(String type, {String? packageName}) => {
+/// [args] 为 §6.6 扩展参数（tap 的 x/y、swipe 的 x1..duration_ms、key 的 key）。
+/// 约定嵌套在 `args` 字段下；同时平铺到顶层，兼容只做"未知字段透传"
+/// 的服务端实现（SPEC §6.6：args 进 JSONObject 原样存取）。
+Map<String, dynamic> commandRequestBody(
+  String type, {
+  String? packageName,
+  Map<String, dynamic>? args,
+}) =>
+    {
       'type': type,
       'package_name': ?packageName,
+      'args': ?args,
+      ...?args,
     };
+
+/// 被控端能力快照（SPEC §6.6 POST/GET /devices/{id}/meta）。
+/// screen_w/screen_h 为坐标空间：主控端把画面内坐标按此换算后被控端直接使用。
+class DeviceMeta {
+  final int screenW;
+  final int screenH;
+  final bool accessibility;
+  final bool capture;
+
+  const DeviceMeta({
+    required this.screenW,
+    required this.screenH,
+    this.accessibility = false,
+    this.capture = false,
+  });
+
+  factory DeviceMeta.fromJson(Map<String, dynamic> j) => DeviceMeta(
+        screenW: (j['screen_w'] as num?)?.toInt() ?? 0,
+        screenH: (j['screen_h'] as num?)?.toInt() ?? 0,
+        accessibility: j['accessibility'] as bool? ?? false,
+        capture: j['capture'] as bool? ?? false,
+      );
+}
+
+/// 把主控端画面内的本地坐标换算成被控端坐标（meta.screen_w/h 空间）。
+/// [viewW/viewH] 为画面显示区域的像素尺寸（要求与帧图像同宽高比，
+/// 页面侧用 AspectRatio/FittedBox 保证）。
+({double x, double y}) scaleToDevicePoint({
+  required double localX,
+  required double localY,
+  required double viewW,
+  required double viewH,
+  required int screenW,
+  required int screenH,
+}) {
+  if (viewW <= 0 || viewH <= 0 || screenW <= 0 || screenH <= 0) {
+    return (x: 0.0, y: 0.0);
+  }
+  return (
+    x: localX * screenW / viewW,
+    y: localY * screenH / viewH,
+  );
+}
+
+/// 拖拽位移是否大到算 swipe（而不是 tap）。阈值按主控端显示像素计。
+bool isSwipeDisplacement(double dx, double dy, {double minDistance = 24}) =>
+    dx * dx + dy * dy >= minDistance * minDistance;
 
 /// 服务端返回的一条远程指令。
 class RemoteCommand {

@@ -417,6 +417,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
+ "futures-util",
  "rusqlite",
  "serde",
  "serde_json",

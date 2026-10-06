@@ -6,6 +6,7 @@ pub const CONSOLE_HTML: &str = r##"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
 <title>multi_run_logs 远程控制台</title>
 <style>
 :root{color-scheme:light dark}
@@ -107,11 +108,21 @@ async function sendCommand(deviceId, type, packageName) {
 function commandRow(c) {
   const row = el('div', 'cmd');
   row.appendChild(el('span', 'id', '#' + c.id));
-  row.appendChild(el('span', null, c.type + (c.package_name ? ' ' + c.package_name : '')));
+  row.appendChild(el('span', null, c.type + (c.package_name ? ' ' + c.package_name : '') + argHint(c.args)));
   row.appendChild(el('span', c.status, c.status + (c.attempt > 1 ? ' x' + c.attempt : '')));
   if (c.detail) row.appendChild(el('span', 'meta', c.detail));
   row.appendChild(el('span', 'meta', age(c.updated_at) + ' 前'));
   return row;
+}
+
+// 实时控制指令的参数摘要（tap/swipe/key 的 args 由服务端原样透传）。
+function argHint(args) {
+  if (!args) return '';
+  const a = args;
+  if (a.x !== undefined && a.y !== undefined) return ' (' + a.x + ',' + a.y + ')';
+  if (a.x1 !== undefined) return ' (' + a.x1 + ',' + a.y1 + '→' + a.x2 + ',' + a.y2 + ' ' + a.duration_ms + 'ms)';
+  if (a.key !== undefined) return ' (' + a.key + ')';
+  return '';
 }
 
 function appRow(deviceId, app) {
@@ -142,6 +153,13 @@ async function renderDevice(dev) {
   const home = el('button', null, '回到打卡页');
   home.onclick = () => sendCommand(dev.device_id, 'home', null);
   head.appendChild(home);
+  const live = el('button', 'primary', '实时控制');
+  live.onclick = () => {
+    const qs = ADMIN_TOKEN ? '?id=' + encodeURIComponent(dev.device_id) + '&token=' + encodeURIComponent(ADMIN_TOKEN)
+                           : '?id=' + encodeURIComponent(dev.device_id);
+    window.open('/view' + qs, '_blank');
+  };
+  head.appendChild(live);
   card.appendChild(head);
 
   const table = el('table');

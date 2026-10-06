@@ -15,10 +15,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final TextEditingController _urlCtl;
   bool _saving = false;
 
-  // 远控能力体检（SPEC §6.5）：悬浮窗 / 通知 / 前台服务。
+  // 远控能力体检（SPEC §6.5/§6.6）：悬浮窗 / 通知 / 前台服务 / 无障碍。
   bool? _canOverlay;
   bool? _notifGranted;
   bool? _serviceRunning;
+  bool? _accessibilityEnabled;
+  // 实时投屏（§6.6）：token 持有状态 + 推流状态。
+  bool? _captureGranted;
+  bool? _capturing;
 
   @override
   void initState() {
@@ -34,12 +38,29 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final saw = await n.canDrawOverlays();
     final notif = await n.hasNotificationPermission();
     final running = await n.isRemoteServiceRunning();
+    final accessibility = await n.isAccessibilityEnabled();
+    final captureGranted = await n.isScreenCaptureGranted();
+    final capturing = await n.isCapturing();
     if (mounted) {
       setState(() {
         _canOverlay = saw;
         _notifGranted = notif;
         _serviceRunning = running;
+        _accessibilityEnabled = accessibility;
+        _captureGranted = captureGranted;
+        _capturing = capturing;
       });
+    }
+  }
+
+  /// "开启实时投屏"：弹 MediaProjection 系统授权框，
+  /// 同意后 token 存原生侧并直接开始投屏（SPEC §6.6）。
+  Future<void> _requestScreenCapture() async {
+    final granted = await ref.read(nativeProvider).requestScreenCapture();
+    await _loadRemoteCaps();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(granted ? '已授权，投屏已开始' : '未授权（用户取消或拒绝）')));
     }
   }
 
@@ -175,6 +196,58 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ok: _serviceRunning,
                 actionLabel: '刷新',
                 onAction: _loadRemoteCaps,
+              ),
+              _CapTile(
+                title: '无障碍服务',
+                subtitle: _accessibilityEnabled == null
+                    ? '检测中…'
+                    : _accessibilityEnabled!
+                        ? '已启用（可执行 tap/swipe/key）'
+                        : '未启用（手势/按键指令将失败）',
+                ok: _accessibilityEnabled,
+                actionLabel: '去开启',
+                onAction: () async {
+                  await ref
+                      .read(nativeProvider)
+                      .openAccessibilitySettings();
+                  // 用户从系统设置返回后状态才会变化，延迟刷新。
+                  await Future<void>.delayed(const Duration(seconds: 1));
+                  await _loadRemoteCaps();
+                },
+              ),
+            ]),
+          ),
+        ),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(children: [
+              _CapTile(
+                title: '实时投屏授权',
+                subtitle: _captureGranted == null
+                    ? '检测中…'
+                    : _captureGranted!
+                        ? '已授权（本进程内有效，重启后需重新授权）'
+                        : '未授权（投屏需先点右侧按钮同意系统授权框）',
+                ok: _captureGranted,
+                actionLabel: '开启实时投屏',
+                onAction: _requestScreenCapture,
+              ),
+              _CapTile(
+                title: '投屏推流',
+                subtitle: _capturing == null
+                    ? '检测中…'
+                    : _capturing!
+                        ? '推流中（~3fps）'
+                        : '未推流',
+                ok: _capturing,
+                actionLabel: _capturing == true ? '停止投屏' : '刷新',
+                onAction: () async {
+                  if (_capturing == true) {
+                    await ref.read(nativeProvider).stopScreenCapture();
+                  }
+                  await _loadRemoteCaps();
+                },
               ),
             ]),
           ),

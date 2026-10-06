@@ -1,16 +1,22 @@
 //! multi_run_logs 服务端：聚合各设备上报的打卡记录（SPEC §4/§6），
-//! 并承接主控端下发的远程指令（SPEC §6.5）。
-//! 客户端持有权威打卡状态，服务端只做聚合存储与查询。
+//! 并承接主控端下发的远程指令与实时远控（SPEC §6.5/§6.6）。
+//! 客户端持有权威打卡状态，服务端只做聚合存储与查询；
+//! 截屏帧与设备 meta 只在内存里中继，不写 SQLite。
 
 mod console;
+mod view;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
 use axum::{
-    extract::{Path, Query, State},
-    http::{header::CONTENT_TYPE, HeaderMap, StatusCode},
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, Path, Query, State},
+    http::{
+    header::CACHE_CONTROL, header::CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, StatusCode,
+},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -19,8 +25,8 @@ use axum::{
 use chrono::{DateTime, Duration, Local, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
-use serde_json::{json, Value};
-use tokio::sync::Notify;
+use serde_json::{json, Map, Value};
+use tokio::sync::{watch, Notify};
 use tower_http::cors::{Any, CorsLayer};
 
 type Db = Arc<Mutex<Connection>>;
@@ -30,6 +36,10 @@ struct AppState {
     db: Db,
     /// 每设备一个唤醒器：新指令入库后唤醒该设备上挂起的长轮询（SPEC §6.5）。
     notify: Arc<Mutex<HashMap<String, Arc<Notify>>>>,
+    /// 帧中继（SPEC §6.6）：纯内存，不入 SQLite。
+    frames: FrameHub,
+    /// 设备实时 meta（分辨率/无障碍/投屏状态），纯内存。
+    meta: Arc<Mutex<HashMap<String, Value>>>,
     /// 长轮询写 last_seen_at 的节流记录（每设备 >60s 才写一次）。
     seen_write: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
     /// 指令 TTL 秒数（默认 300 = 5min）与重投间隔秒数（默认 90）。
@@ -45,6 +55,24 @@ const SEEN_THROTTLE_SECS: i64 = 60;
 const POLL_MAX_WAIT_SECS: u64 = 120;
 const CMD_STATES: [&str; 6] = ["pending", "accepted", "done", "failed", "skipped", "expired"];
 const CMD_TERMINAL: [&str; 4] = ["done", "failed", "skipped", "expired"];
+/// 指令 type 白名单（SPEC §6.6）；launch/home 之外为实时控制指令。
+const CMD_TYPES: [&str; 7] = [
+    "launch", "home", "tap", "swipe", "key", "view_start", "view_stop",
+];
+/// key 指令的全局动作枚举（performGlobalAction）。
+const KEY_ACTIONS: [&str; 3] = ["back", "home", "recents"];
+/// GET /frame 的默认帧新鲜期：超过该秒数视为无帧（SPEC §6.6，可用环境变量覆盖）。
+const FRAME_STALE_SECS: u64 = 10;
+/// MJPEG multipart 边界（浏览器 <img> 直接可播）。
+const STREAM_BOUNDARY: &str = "mrlframeboundary";
+/// MJPEG 单连接最长存活时间，避免异常客户端永久占用。
+const STREAM_MAX_SECS: u64 = 3600;
+/// 单帧体积上限：被控端 ~3fps × 720px JPEG（~200KB），4MB 足够且能挡住异常大包。
+const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
+/// 帧中继的总内存预算：device_id 由客户端提供，超预算时按"最旧帧"淘汰整台设备。
+const FRAME_BUDGET_BYTES: usize = 64 * 1024 * 1024;
+/// meta 表最多跟踪的设备数（同上，按 updated_at 淘汰最旧）。
+const META_TRACK_LIMIT: usize = 256;
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339()
@@ -139,7 +167,8 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
             updated_at TEXT NOT NULL,
             expires_at TEXT NOT NULL,
             delivered_at TEXT,
-            acked_at TEXT
+            acked_at TEXT,
+            args TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_commands_device ON commands(device_id, id);
         CREATE INDEX IF NOT EXISTS idx_commands_state ON commands(device_id, status);",
@@ -150,6 +179,8 @@ fn init_db(conn: &Connection) -> rusqlite::Result<()> {
         ("evidence", "TEXT"),
         ("delivered_at", "TEXT"),
         ("acked_at", "TEXT"),
+        // 实时控制指令参数原样透传给被控端（SPEC §6.6）。
+        ("args", "TEXT NOT NULL DEFAULT '{}'"),
     ] {
         add_column(conn, "commands", col, decl)?;
     }
@@ -170,8 +201,17 @@ fn add_column(conn: &Connection, table: &str, column: &str, decl: &str) -> rusql
     conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"))
 }
 
+/// 高频轮询/推流路径：按设备节流 last_seen_at 写入，避免把 SQLite 写爆。
+/// 长轮询 /commands（SPEC §6.5）、截屏帧与流 /frames*（~3fps，SPEC §6.6）都算。
+fn is_high_freq_path(path: &str) -> bool {
+    path.ends_with("/commands")
+        || path.ends_with("/frames")
+        || path.ends_with("/frames/stream")
+        || path.ends_with("/frame")
+}
+
 /// 中间件：带 X-Device-Id 的每个请求都刷新该设备 last_seen_at（SPEC §3）；
-/// 长轮询（路径以 /commands 结尾）按设备节流，避免 5s 一写 SQLite（SPEC §6.5）。
+/// 高频轮询路径按设备节流，避免 5s 一写 SQLite（SPEC §6.5/§6.6）。
 async fn touch_last_seen(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -180,8 +220,7 @@ async fn touch_last_seen(
 ) -> Response {
     if let Some(id) = headers.get("x-device-id").and_then(|v| v.to_str().ok()) {
         if !id.is_empty() {
-            let throttled = req.uri().path().ends_with("/commands");
-            if !(throttled && !due_last_seen_write(&state, id)) {
+            if !(is_high_freq_path(req.uri().path()) && !due_last_seen_write(&state, id)) {
                 let db = state.db.clone();
                 let id = id.to_string();
                 let _ = tokio::task::spawn_blocking(move || {
@@ -292,14 +331,19 @@ struct CommandsQuery {
 
 #[derive(Deserialize)]
 struct PostCommandBody {
-    #[serde(rename = "type")]
+    /// 缺失时按空串处理，走白名单校验返回 400（而不是 serde 的 422）。
+    #[serde(default, rename = "type")]
     kind: String,
     #[serde(default)]
     package_name: Option<String>,
+    /// type/package_name 之外的字段原样保留，校验通过后存进指令的 args（SPEC §6.6）。
+    #[serde(flatten)]
+    args: Map<String, Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct AckBody {
+    #[serde(default)]
     status: String,
     #[serde(default)]
     detail: Option<String>,
@@ -309,6 +353,33 @@ struct AckBody {
 
 #[derive(Deserialize, Default)]
 struct ConsoleQuery {
+    #[serde(default)]
+    token: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct ViewQuery {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct FrameQuery {
+    #[serde(default)]
+    w: Option<i64>,
+    #[serde(default)]
+    h: Option<i64>,
+    #[serde(default)]
+    token: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct StreamQuery {
+    /// 测试/健康检查用：N 秒后主动结束流（默认常驻，浏览器需要长连接）。
+    #[serde(default)]
+    timeout: Option<u64>,
     #[serde(default)]
     token: Option<String>,
 }
@@ -680,7 +751,14 @@ async fn get_summary(State(s): State<AppState>, Query(q): Query<DateQuery>) -> A
 // ---------- 远程指令（SPEC §6.5） ----------
 
 const CMD_COLS: &str = "id,device_id,type,package_name,status,attempt,detail,evidence,\
-                        created_at,updated_at,expires_at,delivered_at,acked_at";
+                        created_at,updated_at,expires_at,delivered_at,acked_at,args";
+
+/// args 列存的是 JSON 文本；解析失败按空对象回退，不让坏数据炸掉整个查询。
+fn parse_args(raw: Option<String>) -> Value {
+    raw.and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
 
 fn command_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(json!({
@@ -697,7 +775,23 @@ fn command_json(r: &rusqlite::Row) -> rusqlite::Result<Value> {
         "expires_at": r.get::<_, String>(10)?,
         "delivered_at": r.get::<_, Option<String>>(11)?,
         "acked_at": r.get::<_, Option<String>>(12)?,
+        "args": parse_args(r.get::<_, Option<String>>(13)?),
     }))
+}
+
+/// 把任意字符串转成可直接嵌进内联 <script> 的 JS 字面量
+/// （顺带防止引号/换行/</script> 截断脚本块）。
+fn js_string_literal(s: &str) -> String {
+    let escaped = s
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\'', "\\u0027")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
+    format!("\"{escaped}\"")
 }
 
 /// CONSOLE_TOKEN 校验：空 token = 内网开放；缺 token → 401，错 token → 403。
@@ -858,7 +952,69 @@ async fn long_poll(
     }
 }
 
-/// 主控端下发指令：201 + 指令对象（SPEC §6.5）。
+/// 组装要透传给被控端的 args：
+///
+/// - body 里的 `args` 子对象（Flutter 主控端 `commandRequestBody` 会同时嵌套 + 平铺）
+///   作为基底
+/// - 其余顶层未知字段一并并入（SPEC §6.6：未知字段原样透传）
+///
+/// 这样被控端 `cmd.args.x` 与 `cmd.x` 都能取到值。
+fn build_command_args(body: &PostCommandBody) -> Map<String, Value> {
+    let mut out = match body.args.get("args") {
+        Some(Value::Object(m)) => m.clone(),
+        _ => Map::new(),
+    };
+    for (k, v) in &body.args {
+        if k != "args" {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+/// 必填数值参数：缺失或非数字 → 记一条错误（SPEC §6.6）。
+fn require_num_arg(args: &Map<String, Value>, key: &str, errs: &mut Vec<String>) {
+    match args.get(key) {
+        None => errs.push(format!("{key} is required")),
+        Some(v) if v.is_number() => {}
+        Some(_) => errs.push(format!("{key} must be a number")),
+    }
+}
+
+/// 指令参数校验（SPEC §6.6）：白名单 type 之外的参数只做"必填 + 数值类型"检查，
+/// 通过后整包原样存进 commands.args，被控端长轮询拿到即可直接执行。
+fn validate_command_args(kind: &str, args: &Map<String, Value>) -> Result<(), String> {
+    let mut errs: Vec<String> = Vec::new();
+    match kind {
+        "tap" => {
+            require_num_arg(args, "x", &mut errs);
+            require_num_arg(args, "y", &mut errs);
+        }
+        "swipe" => {
+            for k in ["x1", "y1", "x2", "y2", "duration_ms"] {
+                require_num_arg(args, k, &mut errs);
+            }
+        }
+        "key" => match args.get("key") {
+            None => errs.push("key is required".into()),
+            Some(v) => {
+                let valid = v.as_str().map(|k| KEY_ACTIONS.contains(&k)).unwrap_or(false);
+                if !valid {
+                    errs.push(format!("key must be one of {}", KEY_ACTIONS.join("|")));
+                }
+            }
+        },
+        // launch/home/view_start/view_stop：无额外参数要求。
+        _ => {}
+    }
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
+/// 主控端下发指令：201 + 指令对象（SPEC §6.5/§6.6）。
 async fn post_command(
     State(s): State<AppState>,
     Path(device_id): Path<String>,
@@ -870,16 +1026,28 @@ async fn post_command(
         return e.into_response();
     }
     let kind = body.kind.trim().to_string();
+    if !CMD_TYPES.contains(&kind.as_str()) {
+        return err(
+            StatusCode::BAD_REQUEST,
+            format!("type must be one of {}", CMD_TYPES.join("|")),
+        )
+        .into_response();
+    }
     let package_name = body
         .package_name
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty());
-    if kind != "launch" && kind != "home" {
-        return err(StatusCode::BAD_REQUEST, "type must be launch or home").into_response();
-    }
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(str::to_string);
     if kind == "launch" && package_name.is_none() {
         return err(StatusCode::BAD_REQUEST, "launch requires package_name").into_response();
     }
+    let args = build_command_args(&body);
+    if let Err(msg) = validate_command_args(&kind, &args) {
+        return err(StatusCode::BAD_REQUEST, msg).into_response();
+    }
+    // 参数原样透传：JSON 文本整包存进 commands.args。
+    let args = Value::Object(args).to_string();
     let db = s.db.clone();
     let created = ts_now();
     let expires = ts_plus(s.cmd_ttl_secs);
@@ -895,9 +1063,9 @@ async fn post_command(
             .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         tx.execute(
             "INSERT INTO commands(device_id,type,package_name,status,attempt,
-                created_at,updated_at,expires_at)
-             VALUES(?1,?2,?3,'pending',1,?4,?4,?5)",
-            params![dev, kind, package_name, created, expires],
+                created_at,updated_at,expires_at,args)
+             VALUES(?1,?2,?3,'pending',1,?4,?4,?5,?6)",
+            params![dev, kind, package_name, created, expires, args],
         )
         .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
         let id = tx.last_insert_rowid();
@@ -1057,6 +1225,320 @@ async fn post_ack(
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
 }
 
+// ---------- 实时远控：帧中继 + meta（SPEC §6.6） ----------
+
+/// 一帧的内存副本：JPEG 字节 + 到达时刻 + 设备逻辑分辨率。
+struct Frame {
+    /// 全局帧序号：订阅者据此判断"是不是新的一帧"。
+    seq: u64,
+    bytes: Arc<Vec<u8>>,
+    at: Instant,
+    w: Option<i64>,
+    h: Option<i64>,
+}
+
+/// 帧中继的共享状态：只留每台设备最新一帧，纯内存不落库（SPEC §6.6）。
+/// 每设备一个 watch 通道承载"有新帧"的信号，新帧到达即唤醒该设备全部 stream 订阅者。
+#[derive(Clone)]
+struct FrameHub {
+    latest: Arc<Mutex<HashMap<String, Arc<Frame>>>>,
+    signal: Arc<Mutex<HashMap<String, watch::Sender<u64>>>>,
+    seq: Arc<AtomicU64>,
+    /// latest 里的总字节数，用于按预算淘汰。
+    bytes: Arc<AtomicUsize>,
+    /// 帧新鲜期：超过该秒数视作无帧（默认 10s，FRAME_STALE_SECS 可覆盖）。
+    stale: StdDuration,
+}
+
+impl FrameHub {
+    /// 存最新帧并广播序号，返回新帧的序号。
+    /// device_id 来自客户端，所以超内存预算时按"帧最旧"的设备整台淘汰，
+    /// 避免任意 device_id 把服务端内存撑爆。
+    fn put(&self, device_id: &str, bytes: Vec<u8>, w: Option<i64>, h: Option<i64>) -> u64 {
+        let seq = self.seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let len = bytes.len();
+        let mut evicted: Vec<String> = Vec::new();
+        {
+            let mut guard = self.latest.lock().unwrap();
+            self.bytes.fetch_add(len, Ordering::SeqCst);
+            while self.bytes.load(Ordering::SeqCst) > FRAME_BUDGET_BYTES && guard.len() > 1 {
+                let oldest = guard
+                    .iter()
+                    .min_by_key(|(_, f)| f.at)
+                    .map(|(id, _)| id.clone());
+                match oldest.and_then(|id| guard.remove(&id)) {
+                    Some(old) => {
+                        self.bytes.fetch_sub(old.bytes.len(), Ordering::SeqCst);
+                        evicted.push(old_id(&old, guard));
+                    }
+                    None => break,
+                }
+            }
+            guard.insert(
+                device_id.to_string(),
+                Arc::new(Frame {
+                    seq,
+                    bytes: Arc::new(bytes),
+                    at: Instant::now(),
+                    w,
+                    h,
+                }),
+            );
+        }
+        for id in &evicted {
+            self.signal.lock().unwrap().remove(id);
+        }
+        let _ = self
+            .signal
+            .lock()
+            .unwrap()
+            .entry(device_id.to_string())
+            .or_insert_with(|| watch::channel(seq).0)
+            .send(seq);
+        seq
+    }
+
+    fn get(&self, device_id: &str) -> Option<Arc<Frame>> {
+        self.latest.lock().unwrap().get(device_id).cloned()
+    }
+
+    /// 只返回新鲜帧，否则视作无帧（SPEC §6.6 的 204 语义）。
+    fn fresh(&self, device_id: &str) -> Option<Arc<Frame>> {
+        self.get(device_id)
+            .filter(|f| f.at.elapsed() <= self.stale)
+    }
+
+    fn subscribe(&self, device_id: &str) -> watch::Receiver<u64> {
+        self.signal
+            .lock()
+            .unwrap()
+            .entry(device_id.to_string())
+            .or_insert_with(|| watch::channel(0).0)
+            .subscribe()
+    }
+}
+
+/// POST /devices/{id}/frames?w=&h=：被控端推 JPEG 帧（body=image/jpeg）。
+/// 只更新内存里的最新帧并唤醒订阅者，不写 SQLite。
+async fn post_frame(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<FrameQuery>,
+    body: Bytes,
+) -> Response {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return e.into_response();
+    }
+    if body.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "empty jpeg body").into_response();
+    }
+    let len = body.len();
+    let seq = s.frames.put(&device_id, body.to_vec(), q.w, q.h);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true, "bytes": len, "seq": seq,
+            "w": q.w, "h": q.h, "received_at": now_iso(),
+        })),
+    )
+        .into_response()
+}
+
+/// GET /devices/{id}/frame：最新一帧 image/jpeg；无帧或 >10s 旧 → 204。
+/// 响应头带上被控端上报的逻辑分辨率（?w=&h=），主控端在 meta 缺失时可作兜底。
+async fn get_frame(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<FrameQuery>,
+) -> Response {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return e.into_response();
+    }
+    match s.frames.fresh(&device_id) {
+        Some(f) => {
+            let mut out = HeaderMap::new();
+            out.insert(CONTENT_TYPE, HeaderValue::from_static("image/jpeg"));
+            out.insert(
+                CACHE_CONTROL,
+                HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+            );
+            if let Ok(v) = HeaderValue::from_str(&f.seq.to_string()) {
+                out.insert(HeaderName::from_static("x-frame-seq"), v);
+            }
+            if let Some(w) = f.w {
+                if let Ok(v) = HeaderValue::from_str(&w.to_string()) {
+                    out.insert(HeaderName::from_static("x-frame-w"), v);
+                }
+            }
+            if let Some(h) = f.h {
+                if let Ok(v) = HeaderValue::from_str(&h.to_string()) {
+                    out.insert(HeaderName::from_static("x-frame-h"), v);
+                }
+            }
+            (out, f.bytes.as_ref().clone()).into_response()
+        }
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
+}
+
+/// multipart/x-mixed-replace 的一个分片：`--boundary\r\nHeaders\r\n\r\n<bytes>\r\n`。
+fn mjpeg_part(frame: &Frame) -> Bytes {
+    let head = format!(
+        "--{STREAM_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n",
+        frame.bytes.len()
+    );
+    let mut buf = Vec::with_capacity(head.len() + frame.bytes.len() + 2);
+    buf.extend_from_slice(head.as_bytes());
+    buf.extend_from_slice(&frame.bytes);
+    buf.extend_from_slice(b"\r\n");
+    Bytes::from(buf)
+}
+
+/// GET /devices/{id}/frames/stream：MJPEG 流，浏览器 <img> 直接可播。
+/// 每个订阅者一条独立挂起路径（watch 通道 + 最新帧），新帧到达即推；
+/// 客户端断开时 body 被丢弃，订阅随之结束。
+async fn stream_frames(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<StreamQuery>,
+) -> Response {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return e.into_response();
+    }
+    let hub = s.frames.clone();
+    let deadline = q
+        .timeout
+        .filter(|t| *t > 0)
+        .map(|t| tokio::time::Instant::now() + StdDuration::from_secs(t.min(STREAM_MAX_SECS)));
+    let init: Option<(watch::Receiver<u64>, u64)> = Some((hub.subscribe(&device_id), 0));
+    let dev = device_id.clone();
+    let chunks = futures_util::stream::unfold(init, move |st| {
+        let hub = hub.clone();
+        let dev = dev.clone();
+        async move {
+            let (mut rx, last_seq) = st?;
+            loop {
+                // 有比上次更新的新鲜帧就推（订阅瞬间的当前帧也算首帧）。
+                if let Some(f) = hub.fresh(&dev) {
+                    if f.seq > last_seq {
+                        return Some((Ok::<Bytes, std::convert::Infallible>(mjpeg_part(&f)), Some((rx, f.seq))));
+                    }
+                }
+                // 挂起等"有新帧"的信号；watch 不占线程。
+                let woken = match deadline {
+                    Some(d) => tokio::time::timeout_at(d, rx.changed()).await.is_ok_and(|r| r.is_ok()),
+                    None => rx.changed().await.is_ok(),
+                };
+                if !woken {
+                    // 通道关闭或超时：发结束边界后收流（浏览器据此结束 multipart）。
+                    return Some((
+                        Ok(Bytes::from_static(b"--mrlframeboundary--\r\n")),
+                        None,
+                    ));
+                }
+            }
+        }
+    });
+    (
+        [
+            (
+                CONTENT_TYPE,
+                "multipart/x-mixed-replace; boundary=mrlframeboundary",
+            ),
+            (CACHE_CONTROL, "no-store, no-cache, must-revalidate"),
+        ],
+        Body::from_stream(chunks),
+    )
+        .into_response()
+}
+
+/// meta 分辨率字段：必须是正整数；缺省按 0（=未知），非整数 → 错误。
+fn meta_dim(body: &Value, key: &str, errs: &mut Vec<String>) -> i64 {
+    match body.get(key) {
+        None | Some(Value::Null) => 0,
+        Some(v) => match v.as_i64() {
+            Some(n) if n > 0 => n,
+            _ => {
+                errs.push(format!("{key} must be a positive integer"));
+                0
+            }
+        },
+    }
+}
+
+/// meta 能力位：必须是 bool；缺省按 false。
+fn meta_flag(body: &Value, key: &str, errs: &mut Vec<String>) -> bool {
+    match body.get(key) {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(b)) => *b,
+        Some(_) => {
+            errs.push(format!("{key} must be a boolean"));
+            false
+        }
+    }
+}
+
+/// meta body 校验：分辨率必须是正整数；能力位允许缺省（按 false 处理）。
+fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool), String> {
+    let mut errs: Vec<String> = Vec::new();
+    let screen_w = meta_dim(body, "screen_w", &mut errs);
+    let screen_h = meta_dim(body, "screen_h", &mut errs);
+    let accessibility = meta_flag(body, "accessibility", &mut errs);
+    let capture = meta_flag(body, "capture", &mut errs);
+    if errs.is_empty() {
+        Ok((screen_w, screen_h, accessibility, capture))
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
+/// POST /devices/{id}/meta：被控端上报能力状态（内存保存）。
+async fn post_meta(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<ConsoleQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return Err(e);
+    }
+    let (screen_w, screen_h, accessibility, capture) =
+        parse_meta(&body).map_err(|m| err(StatusCode::BAD_REQUEST, m))?;
+    let record = json!({
+        "device_id": device_id,
+        "screen_w": screen_w,
+        "screen_h": screen_h,
+        "accessibility": accessibility,
+        "capture": capture,
+        "updated_at": now_iso(),
+    });
+    s.meta.lock().unwrap().insert(device_id, record.clone());
+    Ok(Json(json!({"ok": true, "meta": record})))
+}
+
+/// GET /devices/{id}/meta：主控端拿它做坐标缩放与能力显示；未上报 → 404。
+async fn get_meta(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<ConsoleQuery>,
+) -> ApiResult {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return Err(e);
+    }
+    match s.meta.lock().unwrap().get(&device_id).cloned() {
+        Some(record) => Ok(Json(record)),
+        None => Err(err(
+            StatusCode::NOT_FOUND,
+            "meta not reported yet",
+        )),
+    }
+}
+
 /// GET /console：内嵌静态 HTML（无外部资源）。CONSOLE_TOKEN 非空时需校验。
 async fn get_console(
     State(s): State<AppState>,
@@ -1066,20 +1548,23 @@ async fn get_console(
     if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
         return e.into_response();
     }
-    let literal = if s.console_token.is_empty() {
-        String::from("\"\"")
-    } else {
-        // 转义成合法 JS 字符串字面量（顺带防止 </script> 之类截断脚本块）。
-        let escaped = s
-            .console_token
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('<', "\\u003c")
-            .replace('\n', "\\n")
-            .replace('\r', "\\r");
-        format!("\"{escaped}\"")
-    };
-    let html = console::CONSOLE_HTML.replace("__CONSOLE_TOKEN__", &literal);
+    let html = console::CONSOLE_HTML.replace("__CONSOLE_TOKEN__", &js_string_literal(&s.console_token));
+    ([(CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
+}
+
+/// GET /view?id={device_id}：实时控制页（内嵌 HTML，无外部资源）。
+/// CONSOLE_TOKEN 非空时同样校验；页面会把 token 带进 <img> 的流 URL query。
+async fn get_view(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<ViewQuery>,
+) -> Response {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return e.into_response();
+    }
+    let html = view::VIEW_HTML
+        .replace("__CONSOLE_TOKEN__", &js_string_literal(&s.console_token))
+        .replace("__VIEW_DEVICE_ID__", &js_string_literal(q.id.as_deref().unwrap_or("")));
     ([(CONTENT_TYPE, "text/html; charset=utf-8")], html).into_response()
 }
 
@@ -1089,12 +1574,23 @@ async fn main() {
     if let Some(parent) = std::path::Path::new(&db_path).parent() {
         let _ = std::fs::create_dir_all(parent);
     }
+    let frame_stale_secs = std::env::var("FRAME_STALE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(FRAME_STALE_SECS);
     let conn = Connection::open(&db_path).expect("open db");
     init_db(&conn).expect("init schema");
 
     let state = AppState {
         db: Arc::new(Mutex::new(conn)),
         notify: Arc::new(Mutex::new(HashMap::new())),
+        frames: FrameHub {
+            latest: Arc::new(Mutex::new(HashMap::new())),
+            signal: Arc::new(Mutex::new(HashMap::new())),
+            seq: Arc::new(AtomicU64::new(0)),
+            stale: StdDuration::from_secs(frame_stale_secs),
+        },
+        meta: Arc::new(Mutex::new(HashMap::new())),
         seen_write: Arc::new(Mutex::new(HashMap::new())),
         cmd_ttl_secs: std::env::var("COMMAND_TTL_SECS")
             .ok()
@@ -1125,11 +1621,20 @@ async fn main() {
             "/devices/{device_id}/commands/{cmd_id}/ack",
             post(post_ack),
         )
+        .route("/devices/{device_id}/frames", post(post_frame))
+        .route("/devices/{device_id}/frame", get(get_frame))
+        .route("/devices/{device_id}/frames/stream", get(stream_frames))
+        .route(
+            "/devices/{device_id}/meta",
+            post(post_meta).get(get_meta),
+        )
         .route("/summary", get(get_summary))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             touch_last_seen,
         ))
+        // 单帧上限 MAX_FRAME_BYTES（正常 ~100KB），挡住异常大包。
+        .layer(DefaultBodyLimit::max(MAX_FRAME_BYTES))
         .with_state(state.clone());
 
     // 宽松 CORS（内网工具，无鉴权）。
@@ -1141,7 +1646,8 @@ async fn main() {
     let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
     let addr = format!("0.0.0.0:{port}");
     println!(
-        "listening on {addr}, db={db_path}, cmd_ttl={}s, cmd_retry={}s, console_token={}",
+        "listening on {addr}, db={db_path}, cmd_ttl={}s, cmd_retry={}s, \
+         frame_stale={frame_stale_secs}s, console_token={}",
         state.cmd_ttl_secs,
         state.cmd_retry_secs,
         if state.console_token.is_empty() {
@@ -1154,6 +1660,8 @@ async fn main() {
     let app = Router::new()
         .route("/console", get(get_console))
         .route("/api/v1/console", get(get_console))
+        .route("/view", get(get_view))
+        .route("/api/v1/view", get(get_view))
         .nest("/api/v1", api)
         .layer(cors)
         .with_state(state);
