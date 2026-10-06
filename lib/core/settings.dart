@@ -1,10 +1,15 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 /// 设备身份与服务端设置（SharedPreferences 持久化）。
 class SettingsStore extends ChangeNotifier {
-  static const defaultServerUrl = 'http://10.0.2.2:8080';
+  /// 默认服务端地址：Android 模拟器经 10.0.2.2 回环到宿主；
+  /// 桌面等平台直接 localhost（10.0.2.2 仅对模拟器有效）。
+  static String get defaultServerUrl =>
+      Platform.isAndroid ? 'http://10.0.2.2:8080' : 'http://localhost:8080';
   static const _kDeviceId = 'device_id';
   static const _kDeviceName = 'device_name';
   static const _kServerUrl = 'server_url';
