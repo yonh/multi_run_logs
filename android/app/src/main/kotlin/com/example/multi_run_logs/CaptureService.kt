@@ -112,7 +112,20 @@ class CaptureService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startCapture()
+        // Android 14+ 强制：createVirtualDisplay 前必须注册回调，否则抛
+        // IllegalStateException("Must register a callback before starting capture")。
+        // 用户从通知栏停止投屏时回调 onStop，服务随之退出。
+        projection?.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopSelf()
+            }
+        }, Handler(mainLooper))
+        try {
+            startCapture()
+        } catch (_: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         running = true
         return START_STICKY
     }
