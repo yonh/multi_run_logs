@@ -4,6 +4,12 @@
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/>
     <!-- 列出全部已安装应用（内部工具，不上架 Play） -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+    <!-- 远程指令（SPEC §6.5）：后台拉起目标 App / 前台服务 / 开机自启 / 通知 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
@@ -13,7 +19,8 @@
     <application
         android:label="multi_run_logs"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -36,6 +43,24 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!-- 被控端远程指令前台服务：长轮询服务端指令并拉起目标 App -->
+        <service
+            android:name=".RemoteService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="按服务端远程指令拉起目标 App 完成打卡" />
+        </service>
+        <!-- 开机自启 RemoteService -->
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+            </intent-filter>
+        </receiver>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

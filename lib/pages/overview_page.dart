@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/api.dart';
+import '../core/commands.dart';
 import '../core/models.dart';
 import '../state/providers.dart';
 
@@ -57,6 +61,7 @@ class SummaryApp {
   final CheckStatus status;
   final int openCount;
   final bool done;
+  final bool remoteTriggered;
 
   SummaryApp({
     required this.packageName,
@@ -65,6 +70,7 @@ class SummaryApp {
     required this.status,
     required this.openCount,
     required this.done,
+    this.remoteTriggered = false,
   });
 
   factory SummaryApp.fromJson(Map<String, dynamic> j) {
@@ -77,6 +83,7 @@ class SummaryApp {
       status: status,
       openCount: (j['open_count'] as num?)?.toInt() ?? 0,
       done: j['done'] as bool? ?? isDone(mode, status),
+      remoteTriggered: j['remote_triggered'] as bool? ?? false,
     );
   }
 }
@@ -156,11 +163,127 @@ class _DeviceCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Expanded(
                     child: Text(a.label, overflow: TextOverflow.ellipsis)),
+                if (a.remoteTriggered)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 6),
+                    child: Text('远程',
+                        style: TextStyle(fontSize: 11, color: Colors.teal)),
+                  ),
                 Text('×${a.openCount}'),
+                const SizedBox(width: 4),
+                _RemoteLaunchButton(
+                    deviceId: device.deviceId, packageName: a.packageName),
               ]),
             ),
         ]),
       ),
     );
+  }
+}
+
+/// 主控端"远程打开"按钮：下发 launch 指令后轮询状态直至终态（SPEC §6.5）。
+class _RemoteLaunchButton extends ConsumerStatefulWidget {
+  final String deviceId;
+  final String packageName;
+  const _RemoteLaunchButton(
+      {required this.deviceId, required this.packageName});
+
+  @override
+  ConsumerState<_RemoteLaunchButton> createState() =>
+      _RemoteLaunchButtonState();
+}
+
+class _RemoteLaunchButtonState extends ConsumerState<_RemoteLaunchButton> {
+  RemoteCommand? _command;
+  bool _sending = false;
+  Timer? _pollTimer;
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  ApiClient get _api {
+    final s = ref.read(settingsProvider);
+    return ApiClient(baseUrl: s.serverUrl, deviceId: s.deviceId);
+  }
+
+  Future<void> _send() async {
+    if (_sending) return;
+    setState(() {
+      _sending = true;
+      _command = null;
+    });
+    try {
+      final cmd = await _api.postCommand(widget.deviceId,
+          type: 'launch', packageName: widget.packageName);
+      if (!mounted) return;
+      setState(() => _command = cmd);
+      if (!cmd.isTerminal) _startPolling();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('下发失败：$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    var elapsed = 0;
+    _pollTimer = Timer.periodic(const Duration(seconds: 3), (t) async {
+      elapsed += 3;
+      try {
+        final list = await _api.getCommands(widget.deviceId, limit: 50);
+        final cmd =
+            list.where((c) => c.id == _command?.id).firstOrNull;
+        if (!mounted) return;
+        if (cmd != null) setState(() => _command = cmd);
+        if (cmd == null || cmd.isTerminal || elapsed >= 90) t.cancel();
+      } catch (_) {
+        if (elapsed >= 90) t.cancel();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cmd = _command;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      if (cmd != null)
+        Padding(
+          padding: const EdgeInsets.only(right: 4),
+          child: Text(
+            cmd.statusText,
+            style: TextStyle(
+              fontSize: 11,
+              color: switch (cmd.status) {
+                'done' => Colors.green,
+                'failed' || 'expired' => Colors.red,
+                'skipped' => Colors.orange,
+                _ => Colors.grey,
+              },
+            ),
+          ),
+        ),
+      if (_sending)
+        const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2))
+      else
+        InkWell(
+          onTap: _send,
+          borderRadius: BorderRadius.circular(4),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Text('远程打开',
+                style: TextStyle(fontSize: 12, color: Colors.teal)),
+          ),
+        ),
+    ]);
   }
 }

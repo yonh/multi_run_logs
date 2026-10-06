@@ -8,6 +8,7 @@ class SettingsStore extends ChangeNotifier {
   static const _kDeviceId = 'device_id';
   static const _kDeviceName = 'device_name';
   static const _kServerUrl = 'server_url';
+  static const _kRemoteEnabled = 'remote_enabled';
 
   final SharedPreferences _prefs;
   SettingsStore(this._prefs) {
@@ -19,14 +20,19 @@ class SettingsStore extends ChangeNotifier {
     deviceId = id;
     _deviceName = _prefs.getString(_kDeviceName) ?? '我的手机';
     _serverUrl = _prefs.getString(_kServerUrl) ?? defaultServerUrl;
+    _remoteEnabled = _prefs.getBool(_kRemoteEnabled) ?? true;
   }
 
   late final String deviceId;
   late String _deviceName;
   late String _serverUrl;
+  late bool _remoteEnabled;
 
   String get deviceName => _deviceName;
   String get serverUrl => _serverUrl;
+
+  /// 被控端远程指令服务开关（SPEC §6.5，默认开）。
+  bool get remoteEnabled => _remoteEnabled;
 
   /// "使用情况访问"权限状态（由原生侧刷新，不持久化）。
   bool hasUsageAccess = false;
@@ -42,6 +48,12 @@ class SettingsStore extends ChangeNotifier {
     if (url.endsWith('/')) url = url.substring(0, url.length - 1);
     _serverUrl = url.isEmpty ? defaultServerUrl : url;
     await _prefs.setString(_kServerUrl, _serverUrl);
+    notifyListeners();
+  }
+
+  Future<void> setRemoteEnabled(bool v) async {
+    _remoteEnabled = v;
+    await _prefs.setBool(_kRemoteEnabled, v);
     notifyListeners();
   }
 

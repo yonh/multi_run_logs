@@ -120,6 +120,59 @@ multi_run_logs/
   与 §5 冲突规则（manual confirmed 不被 opened 覆盖等）。
 - `server/README.md`：构建/运行/测试命令。
 
+## 6.5 远程指令（v2，本分支新增）
+
+主控端（另一台手机的总览页 / Mac 浏览器 `/console`）向指定设备下发指令；被控端
+通过常驻前台服务长轮询拉取并执行。
+
+### 指令端点（同样挂 /api/v1）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/devices/{id}/commands` | 下发指令。body: `{type:"launch"\|"home", package_name?}`。201 → `{id, type, status:"pending", created_at, expires_at, attempt:1}` |
+| GET | `/devices/{id}/commands?after_id=&wait=25&limit=20` | **被控端长轮询**：服务端挂起至有新指令或 wait 秒超时。返回 `{commands:[...], server_time}` |
+| GET | `/devices/{id}/commands?state=&limit=` | 主控端查历史/进度 |
+| POST | `/devices/{id}/commands/{cmd_id}/ack` | body: `{status:"accepted"\|"done"\|"failed"\|"skipped", detail?, evidence?}`。幂等：重复 ack 不改终态，attempt+1 |
+
+### 语义规则
+
+- 状态机：`pending → accepted → done | failed | skipped | expired`。
+- TTL：`expires_at = created_at + 5min`；过期置 `expired`，不再投递。
+- 重投：`accepted`/`pending` 且 90s 无终态 ack → 下次拉取时重发，`attempt+1`。客户端按 `command_id` 持久去重。
+- 指令类型：`launch`（拉起 package_name）、`home`（拉起本 App 回打卡页）。
+- 锁屏门禁：被控端执行前 `KeyguardManager.isDeviceLocked()` 为 true → 直接 ack `skipped` + `detail:"device_locked"`，不执行。
+- 远程标记：`launch` 成功（检测到目标 ACTIVITY_RESUMED）写入当日记录时标记
+  `remote_triggered=true`，随 sync 上行；总览/状态接口透出该字段。
+- 长轮询端点的 last_seen 更新要做节流（每设备 ≤1 次/60s），避免 5s 一写 SQLite。
+- 鉴权：环境变量 `CONSOLE_TOKEN` 非空时，`POST /commands` 与 `GET /console`
+  要求 `X-Admin-Token` header 或 `?token=` 匹配；为空保持内网开放（文档注明风险）。
+
+### 服务端扩展字段
+
+- `GET /devices` 与 `/summary` 每设备增加 `pending_commands`（int）。
+- `status`/`summary` 的每条记录增加 `remote_triggered`（bool，默认 false）。
+- `GET /console`：Rust 内嵌静态 HTML（无外部依赖/CDN），列出设备+监控 App，
+  每项有"远程打开"按钮并轮询显示指令状态。
+- `test_api.sh` 扩展覆盖：下发→长轮询拉到→ack 状态机流转→幂等→TTL 过期→
+  token 校验（设 CONSOLE_TOKEN 时 401/403）。
+
+### Flutter/原生端
+
+- `android/.../RemoteService.kt`：`FOREGROUND_SERVICE_SPECIAL_USE` 前台服务，
+  循环长轮询 → 执行（`pm.getLaunchIntentForPackage` + `FLAG_ACTIVITY_NEW_TASK`）
+  → `UsageStats` 复查（1s/6s/16s）→ 直接 ack。闭环在 Kotlin 侧，不经 Dart。
+- Manifest 增加：`SYSTEM_ALERT_WINDOW`、`POST_NOTIFICATIONS`、
+  `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE`、`RECEIVE_BOOT_COMPLETED`；
+  service 声明 `foregroundServiceType="specialUse"`。
+- 权限：检测 SAW 授予状态 + 跳 `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`；
+  Android 13+ 请求 POST_NOTIFICATIONS。SAW 未授也能执行（前台时 BAL 不拦），
+  只是后台拉起不可靠——设置页显示能力状态。
+- Dart：`api.dart` 加 commands 客户端；总览页每设备每 App 加"远程打开"按钮 +
+  指令状态回显（pending/done/failed/skipped/expired）；设置页加"远控能力"体检
+  （SAW/通知/前台服务三项）。`DailyRecord` 加 `remoteTriggered` 字段，今日打卡页
+  对已确认/已完成的远程记录显示"远程"小标记。
+- BootReceiver：开机自启 RemoteService（被控端常驻）。
+
 ## 7. 验收标准（DoD）
 
 - [ ] `docker compose -f server/docker-compose.yml up --build` 可启动，health 通过。

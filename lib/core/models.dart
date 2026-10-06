@@ -107,6 +107,9 @@ class DailyRecord {
   CheckStatus status;
   DateTime? confirmedAt;
 
+  /// 是否由远程指令拉起触发（SPEC §6.5，随 sync 上行）。
+  bool remoteTriggered;
+
   DailyRecord({
     required this.date,
     required this.packageName,
@@ -115,6 +118,7 @@ class DailyRecord {
     this.lastOpenAt,
     this.status = CheckStatus.none,
     this.confirmedAt,
+    this.remoteTriggered = false,
   });
 
   factory DailyRecord.empty(String date, String packageName) =>
@@ -128,6 +132,7 @@ class DailyRecord {
         'last_open_at': lastOpenAt == null ? null : isoOf(lastOpenAt!),
         'status': status.name,
         'confirmed_at': confirmedAt == null ? null : isoOf(confirmedAt!),
+        'remote_triggered': remoteTriggered,
       };
 
   factory DailyRecord.fromJson(Map<String, dynamic> j) => DailyRecord(
@@ -138,6 +143,7 @@ class DailyRecord {
         lastOpenAt: parseIso(j['last_open_at'] as String?),
         status: checkStatusFromString(j['status'] as String?),
         confirmedAt: parseIso(j['confirmed_at'] as String?),
+        remoteTriggered: j['remote_triggered'] as bool? ?? false,
       );
 
   Map<String, dynamic> toRow() => {
@@ -151,6 +157,7 @@ class DailyRecord {
         'status': status.name,
         'confirmed_at':
             confirmedAt == null ? null : isoOf(confirmedAt!.toUtc()),
+        'remote_triggered': remoteTriggered ? 1 : 0,
       };
 
   factory DailyRecord.fromRow(Map<String, dynamic> r) => DailyRecord(
@@ -161,6 +168,7 @@ class DailyRecord {
         lastOpenAt: parseIso(r['last_open_at'] as String?),
         status: checkStatusFromString(r['status'] as String?),
         confirmedAt: parseIso(r['confirmed_at'] as String?),
+        remoteTriggered: (r['remote_triggered'] as int? ?? 0) == 1,
       );
 }
 
@@ -201,6 +209,7 @@ DailyRecord mergeRecords(DailyRecord a, DailyRecord b) {
     lastOpenAt: later(a.lastOpenAt, b.lastOpenAt),
     status: status,
     confirmedAt: later(a.confirmedAt, b.confirmedAt),
+    remoteTriggered: a.remoteTriggered || b.remoteTriggered,
   );
 }
 

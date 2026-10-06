@@ -10,6 +10,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
+import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
@@ -55,6 +57,28 @@ class MainActivity : FlutterActivity() {
                 val packages = call.argument<List<String>>("packages")?.toSet()
                 result.success(foregroundEvents(start, end, packages))
             }
+            // ---------- 远程指令（SPEC §6.5） ----------
+            "canDrawOverlays" -> result.success(Settings.canDrawOverlays(this))
+            "openOverlaySettings" -> {
+                startActivity(
+                    Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:$packageName"),
+                    )
+                )
+                result.success(true)
+            }
+            "hasNotificationPermission" -> result.success(hasNotificationPermission())
+            "requestNotificationPermission" -> {
+                result.success(requestNotificationPermission())
+            }
+            "startRemoteService" -> result.success(startRemote())
+            "stopRemoteService" -> {
+                stopService(RemoteService.startIntent(this))
+                result.success(true)
+            }
+            "isRemoteServiceRunning" -> result.success(RemoteService.running)
+            "consumeRemoteMarks" -> result.success(RemoteService.drainRemoteMarks(this))
             else -> result.notImplemented()
         }
     }
@@ -119,6 +143,40 @@ class MainActivity : FlutterActivity() {
                 .isNullOrEmpty()
         }
         return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    // ---------- 远程指令辅助 ----------
+
+    /** Android 13+ 需运行时申请 POST_NOTIFICATIONS；低版本恒为已授予。 */
+    private fun hasNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+
+    /** 申请通知权限（仅 API 33+ 有效，其余版本直接返回 true）。 */
+    private fun requestNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        if (hasNotificationPermission()) return true
+        requestPermissions(
+            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+            REQUEST_POST_NOTIFICATIONS,
+        )
+        return true
+    }
+
+    private fun startRemote(): Boolean {
+        val intent = RemoteService.startIntent(this)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            startForegroundService(intent)
+        } else {
+            @Suppress("DEPRECATION")
+            startService(intent)
+        }
+        return true
+    }
+
+    companion object {
+        private const val REQUEST_POST_NOTIFICATIONS = 7001
     }
 
     /**

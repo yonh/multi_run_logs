@@ -46,6 +46,7 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
         dateStr(DateTime.now().subtract(const Duration(days: 30))));
     notifyListeners();
     await refreshUsageAccess();
+    await ensureRemoteService();
     unawaited(pollUsage());
     unawaited(syncNow());
     _pollTimer = Timer.periodic(pollInterval, (_) {
@@ -120,10 +121,36 @@ class CheckinStore extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
     }
+    if (await _applyRemoteMarks()) changed = true;
     if (changed) {
       _recordsDirty = true;
       notifyListeners();
       unawaited(syncNow());
+    }
+  }
+
+  /// 消费 Kotlin 侧 RemoteService 写入的远程触发标记（"date|pkg"），
+  /// 命中当日记录则置 remoteTriggered 并持久化（SPEC §6.5）。
+  Future<bool> _applyRemoteMarks() async {
+    final marks = await native.consumeRemoteMarks();
+    var changed = false;
+    for (final m in marks) {
+      if (m.date != currentDate) continue;
+      final r = records[m.packageName];
+      if (r == null || r.remoteTriggered) continue;
+      r.remoteTriggered = true;
+      await db.upsertRecord(r);
+      changed = true;
+    }
+    return changed;
+  }
+
+  /// 按设置开关启动/停止被控端远程指令前台服务。
+  Future<void> ensureRemoteService() async {
+    if (settings.remoteEnabled) {
+      await native.startRemoteService();
+    } else {
+      await native.stopRemoteService();
     }
   }
 

@@ -15,12 +15,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   late final TextEditingController _urlCtl;
   bool _saving = false;
 
+  // 远控能力体检（SPEC §6.5）：悬浮窗 / 通知 / 前台服务。
+  bool? _canOverlay;
+  bool? _notifGranted;
+  bool? _serviceRunning;
+
   @override
   void initState() {
     super.initState();
     final s = ref.read(settingsProvider);
     _nameCtl = TextEditingController(text: s.deviceName);
     _urlCtl = TextEditingController(text: s.serverUrl);
+    _loadRemoteCaps();
+  }
+
+  Future<void> _loadRemoteCaps() async {
+    final n = ref.read(nativeProvider);
+    final saw = await n.canDrawOverlays();
+    final notif = await n.hasNotificationPermission();
+    final running = await n.isRemoteServiceRunning();
+    if (mounted) {
+      setState(() {
+        _canOverlay = saw;
+        _notifGranted = notif;
+        _serviceRunning = running;
+      });
+    }
   }
 
   @override
@@ -102,6 +122,64 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
         Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(children: [
+              SwitchListTile(
+                title: const Text('被控端服务'),
+                subtitle: const Text('前台服务长轮询远程指令（默认开）'),
+                value: settings.remoteEnabled,
+                onChanged: (v) async {
+                  await settings.setRemoteEnabled(v);
+                  await store.ensureRemoteService();
+                  await _loadRemoteCaps();
+                },
+              ),
+              const Divider(height: 1),
+              _CapTile(
+                title: '悬浮窗权限',
+                subtitle: _canOverlay == null
+                    ? '检测中…'
+                    : _canOverlay!
+                        ? '已授予（后台可靠拉起）'
+                        : '未授予（后台拉起不可靠）',
+                ok: _canOverlay,
+                actionLabel: '去开启',
+                onAction: () async {
+                  await ref.read(nativeProvider).openOverlaySettings();
+                },
+              ),
+              _CapTile(
+                title: '通知权限',
+                subtitle: _notifGranted == null
+                    ? '检测中…'
+                    : _notifGranted!
+                        ? '已授予'
+                        : '未授予（前台服务通知不显示）',
+                ok: _notifGranted,
+                actionLabel: '去开启',
+                onAction: () async {
+                  await ref
+                      .read(nativeProvider)
+                      .requestNotificationPermission();
+                  await _loadRemoteCaps();
+                },
+              ),
+              _CapTile(
+                title: '前台服务',
+                subtitle: _serviceRunning == null
+                    ? '检测中…'
+                    : _serviceRunning!
+                        ? '运行中'
+                        : '未运行',
+                ok: _serviceRunning,
+                actionLabel: '刷新',
+                onAction: _loadRemoteCaps,
+              ),
+            ]),
+          ),
+        ),
+        Card(
           child: ListTile(
             leading: store.syncing
                 ? const SizedBox(
@@ -119,6 +197,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// 远控能力单项状态行：绿勾/灰叹号 + 操作按钮。
+class _CapTile extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool? ok;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  const _CapTile({
+    required this.title,
+    required this.subtitle,
+    required this.ok,
+    required this.actionLabel,
+    required this.onAction,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      dense: true,
+      leading: Icon(switch (ok) {
+        true => Icons.check_circle,
+        false => Icons.error_outline,
+        null => Icons.hourglass_empty,
+      }, color: switch (ok) {
+        true => Colors.green,
+        false => Colors.orange,
+        null => Colors.grey,
+      }),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: TextButton(onPressed: onAction, child: Text(actionLabel)),
     );
   }
 }

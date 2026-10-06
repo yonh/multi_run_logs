@@ -134,6 +134,9 @@ class _CheckinTile extends ConsumerWidget {
                     maxLines: 1,
                   ),
                 ),
+                if (record.remoteTriggered)
+                  const Text('远程',
+                      style: TextStyle(fontSize: 11, color: Colors.teal)),
               ]),
             ]),
           ),

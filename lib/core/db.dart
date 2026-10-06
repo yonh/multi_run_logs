@@ -14,7 +14,13 @@ class LocalDb {
     final dir = await getDatabasesPath();
     return openDatabase(
       p.join(dir, _name),
-      version: 1,
+      version: 2,
+      onUpgrade: (db, oldV, newV) async {
+        if (oldV < 2) {
+          await db.execute(
+              'ALTER TABLE daily_records ADD COLUMN remote_triggered INTEGER NOT NULL DEFAULT 0');
+        }
+      },
       onCreate: (db, v) async {
         await db.execute('''
           CREATE TABLE tracked_apps(
@@ -33,6 +39,7 @@ class LocalDb {
             last_open_at TEXT,
             status TEXT NOT NULL DEFAULT 'none',
             confirmed_at TEXT,
+            remote_triggered INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(date, package_name)
           )''');
       },

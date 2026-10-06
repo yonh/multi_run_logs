@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'commands.dart';
 import 'models.dart';
 
 /// SPEC §4 REST 客户端。header 带 X-Device-Id。
@@ -98,6 +99,50 @@ class ApiClient {
       _decode(r); // throws
     }
     return jsonDecode(r.body);
+  }
+
+  // ---------- 远程指令（SPEC §6.5） ----------
+
+  Map<String, String> _headersWithToken(String? adminToken) => {
+        ..._headers,
+        if (adminToken != null && adminToken.isNotEmpty)
+          'X-Admin-Token': adminToken,
+      };
+
+  /// POST /devices/{targetDeviceId}/commands  下发指令（201 → RemoteCommand）。
+  Future<RemoteCommand> postCommand(
+    String targetDeviceId, {
+    required String type,
+    String? packageName,
+    String? adminToken,
+  }) async {
+    final r = await _client
+        .post(_u('/devices/$targetDeviceId/commands'),
+            headers: _headersWithToken(adminToken),
+            body: jsonEncode(commandRequestBody(type, packageName: packageName)))
+        .timeout(const Duration(seconds: 8));
+    return RemoteCommand.fromJson(_decode(r));
+  }
+
+  /// GET /devices/{targetDeviceId}/commands?state=&limit=  主控端查历史/进度。
+  Future<List<RemoteCommand>> getCommands(
+    String targetDeviceId, {
+    String? state,
+    int limit = 50,
+    String? adminToken,
+  }) async {
+    final r = await _client
+        .get(_u('/devices/$targetDeviceId/commands', {
+          if (state != null && state.isNotEmpty) 'state': state,
+          'limit': '$limit',
+        }), headers: _headersWithToken(adminToken))
+        .timeout(const Duration(seconds: 8));
+    final j = _decode(r);
+    final list = (j['commands'] ?? j['data']) as List? ?? const [];
+    return list
+        .whereType<Map>()
+        .map((e) => RemoteCommand.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   Future<bool> health() async {
