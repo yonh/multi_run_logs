@@ -43,6 +43,8 @@ class RemoteService : Service() {
         private const val PREFS_MARKS = "remote_marks"
         private const val DEFAULT_BASE = "http://10.0.2.2:8080"
         private const val WAIT_SECONDS = 25
+        /** meta 强制重报间隔：覆盖服务端重启后内存 meta 丢失的场景。 */
+        private const val META_REFRESH_MS = 60_000L
         // command_id 去重集合的容量上限，超过即清空（指令本身有 5min TTL）。
         private const val MAX_HANDLED = 500
 
@@ -187,7 +189,12 @@ class RemoteService : Service() {
     @Volatile
     private var lastMetaSignature: String? = null
 
-    /** 屏幕能力快照变化时 POST /devices/{id}/meta（启动时强制一次）。 */
+    @Volatile
+    private var lastMetaReportAt = 0L
+
+    /** 屏幕能力快照变化时 POST /devices/{id}/meta（启动时强制一次）。
+     *  meta 只存服务端内存，服务重启即丢；即使签名没变也按
+     *  META_REFRESH_MS 周期重报，保证主控端坐标换算尽快恢复。 */
     private fun reportMetaIfChanged(force: Boolean = false) {
         val id = deviceId() ?: return
         val metrics = resources.displayMetrics
@@ -195,8 +202,11 @@ class RemoteService : Service() {
         val capture = CaptureService.running
         val signature =
             "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture"
-        if (!force && signature == lastMetaSignature) return
+        val now = System.currentTimeMillis()
+        val stale = now - lastMetaReportAt > META_REFRESH_MS
+        if (!force && !stale && signature == lastMetaSignature) return
         lastMetaSignature = signature
+        lastMetaReportAt = now
         val body = JSONObject().apply {
             put("screen_w", metrics.widthPixels)
             put("screen_h", metrics.heightPixels)

@@ -7,7 +7,7 @@ mod console;
 mod view;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -1266,15 +1266,18 @@ impl FrameHub {
                     .iter()
                     .min_by_key(|(_, f)| f.at)
                     .map(|(id, _)| id.clone());
-                match oldest.and_then(|id| guard.remove(&id)) {
-                    Some(old) => {
-                        self.bytes.fetch_sub(old.bytes.len(), Ordering::SeqCst);
-                        evicted.push(old_id(&old, guard));
-                    }
+                match oldest {
+                    Some(id) => match guard.remove(&id) {
+                        Some(old) => {
+                            self.bytes.fetch_sub(old.bytes.len(), Ordering::SeqCst);
+                            evicted.push(id);
+                        }
+                        None => break,
+                    },
                     None => break,
                 }
             }
-            guard.insert(
+            if let Some(old) = guard.insert(
                 device_id.to_string(),
                 Arc::new(Frame {
                     seq,
@@ -1283,7 +1286,9 @@ impl FrameHub {
                     w,
                     h,
                 }),
-            );
+            ) {
+                self.bytes.fetch_sub(old.bytes.len(), Ordering::SeqCst);
+            }
         }
         for id in &evicted {
             self.signal.lock().unwrap().remove(id);
@@ -1588,6 +1593,7 @@ async fn main() {
             latest: Arc::new(Mutex::new(HashMap::new())),
             signal: Arc::new(Mutex::new(HashMap::new())),
             seq: Arc::new(AtomicU64::new(0)),
+            bytes: Arc::new(AtomicUsize::new(0)),
             stale: StdDuration::from_secs(frame_stale_secs),
         },
         meta: Arc::new(Mutex::new(HashMap::new())),

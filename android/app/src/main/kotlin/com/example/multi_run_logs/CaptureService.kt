@@ -280,6 +280,12 @@ class CaptureService : Service() {
         } catch (_: Exception) {
         }
         projection = null
+        // MediaProjection token 一次性：stop 后同一份 resultData 无法再次
+        // getMediaProjection（实测 logcat "Reusing token: invalid projection"）。
+        // 清空使 hasToken=false，view_start 回 need_consent 引导重新授权，
+        // 而不是静默启动后 no_frame 失败。
+        projectionData = null
+        projectionResultCode = 0
         readerThread?.quitSafely()
         readerThread = null
         uploader.shutdown()
