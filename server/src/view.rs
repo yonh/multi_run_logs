@@ -68,7 +68,7 @@ button.stop{background:#6b2226;border-color:#8d3038}
   <div id="marker"></div>
 </div>
 
-<div class="hint" id="hint">点击=点击 · 拖拽=滑动 · 坐标按设备 meta 分辨率换算</div>
+<div class="hint" id="hint">点击=点击 · 拖拽=滑动 · 滚轮=滑动 · 坐标按设备 meta 分辨率换算</div>
 
 <div class="foot">
   <span id="ack" class="">最新指令 -</span>
@@ -149,7 +149,7 @@ function drawMeta() {
     setPill(el('m_a11y'), '无障碍 未知', null);
     setPill(el('m_cap'), '投屏 未知', null);
   }
-  el('hint').textContent = '点击=点击 · 拖拽=滑动 · 坐标按 ' + w + '×' + h + ' 换算';
+  el('hint').textContent = '点击=点击 · 拖拽=滑动 · 滚轮=滑动 · 坐标按 ' + w + '×' + h + ' 换算';
 }
 
 // 显示坐标 → 被控端逻辑坐标：分辨率 ÷ <img> 显示尺寸。
@@ -237,6 +237,53 @@ img.addEventListener('pointerup', async (e) => {
 });
 img.addEventListener('pointercancel', () => { gesture = null; });
 img.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// ---------- 滚轮/触控板滚动 → 滑动 ----------
+// 与 Flutter 主控端同规则：scroll delta 累计到阈值换算成一次 swipe，
+// deltaY>0（向下滚动）对应手指上滑；deltaX>0（向右滚动）对应手指左滑。
+const WHEEL_THRESHOLD_PX = 120;
+const WHEEL_MIN_GAP_MS = 200;
+let wheelAccum = {x: 0, y: 0};
+let wheelLastFire = 0;
+
+img.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  wheelAccum.x += e.deltaX;
+  wheelAccum.y += e.deltaY;
+  const ax = Math.abs(wheelAccum.x), ay = Math.abs(wheelAccum.y);
+  if (ax < WHEEL_THRESHOLD_PX && ay < WHEEL_THRESHOLD_PX) return;
+  const now = Date.now();
+  if (now - wheelLastFire < WHEEL_MIN_GAP_MS) return;
+  wheelLastFire = now;
+  const vertical = ay >= ax;
+  const dir = vertical ? Math.sign(wheelAccum.y) : Math.sign(wheelAccum.x);
+  const rect = img.getBoundingClientRect();
+  const [sw, sh] = logicalSize();
+  if (!rect.width || !rect.height || !sw || !sh) {
+    wheelAccum = {x: 0, y: 0};
+    return;
+  }
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  let x1, y1, x2, y2;
+  if (vertical) {
+    const half = rect.height * 0.25;
+    x1 = x2 = cx;
+    y1 = cy + dir * half;
+    y2 = cy - dir * half;
+  } else {
+    const half = rect.width * 0.25;
+    y1 = y2 = cy;
+    x1 = cx + dir * half;
+    x2 = cx - dir * half;
+  }
+  const r1 = toRemote(x1, y1), r2 = toRemote(x2, y2);
+  // 只清零已触发的轴，另一轴继续累计。
+  wheelAccum = vertical ? {x: wheelAccum.x, y: 0} : {x: 0, y: wheelAccum.y};
+  if (!r1 || !r2) return;
+  send('swipe', {x1: r1.x, y1: r1.y, x2: r2.x, y2: r2.y, duration_ms: 300})
+    .catch(() => {});
+}, {passive: false});
 
 // ---------- 工具条 ----------
 

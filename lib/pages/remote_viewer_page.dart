@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,7 +11,8 @@ import '../state/providers.dart';
 
 /// 实时远控主控端（SPEC §6.6，主要跑在 macOS 桌面端）：
 /// 设备下拉 → 顶部 meta 状态行 → ~4fps 轮帧 Image.memory 显示
-/// → 点击/拖拽按 meta 分辨率换算下发 tap/swipe → 右侧工具条发
+/// → 点击/拖拽按 meta 分辨率换算下发 tap/swipe，滚轮/触控板滚动
+/// 累计到阈值换算成 swipe → 右侧工具条发
 /// key/view_start/view_stop → 底部显示最近指令的 ack 状态。
 class RemoteViewerPage extends ConsumerStatefulWidget {
   const RemoteViewerPage({super.key});
@@ -203,6 +205,55 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
     _panAccum += d.delta;
   }
 
+  // ---------- 滚轮/触控板滚动 → 滑动 ----------
+
+  /// 滚动累计阈值（逻辑像素）：触控板高频小 delta 攒够才触发一次 swipe。
+  static const _wheelThreshold = 120.0;
+  static const _wheelMinInterval = Duration(milliseconds: 200);
+
+  Offset _wheelAccum = Offset.zero;
+  DateTime _wheelLastFire = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// PointerScrollEvent.scrollDelta 为正（向下滚动）对应手指上滑，
+  /// 即被控端内容向下滚动；横向同理（向右滚 → 手指左滑）。
+  void _onWheel(PointerSignalEvent event, Size viewSize) {
+    if (event is! PointerScrollEvent || _selectedId == null) return;
+    final meta = _meta;
+    if (meta == null || meta.screenW <= 0 || meta.screenH <= 0) return;
+    _wheelAccum += event.scrollDelta;
+    final ax = _wheelAccum.dx.abs();
+    final ay = _wheelAccum.dy.abs();
+    if (ax < _wheelThreshold && ay < _wheelThreshold) return;
+    final now = DateTime.now();
+    if (now.difference(_wheelLastFire) < _wheelMinInterval) return;
+    _wheelLastFire = now;
+
+    final vertical = ay >= ax;
+    final dir = vertical
+        ? (_wheelAccum.dy >= 0 ? 1.0 : -1.0)
+        : (_wheelAccum.dx >= 0 ? 1.0 : -1.0);
+    // 只清零已触发的轴，另一轴继续累计。
+    _wheelAccum = vertical
+        ? Offset(_wheelAccum.dx, 0)
+        : Offset(0, _wheelAccum.dy);
+
+    final c = Offset(viewSize.width / 2, viewSize.height / 2);
+    final halfH = viewSize.height * 0.25;
+    final halfW = viewSize.width * 0.25;
+    final from = vertical
+        ? c + Offset(0, dir * halfH)
+        : c + Offset(dir * halfW, 0);
+    final to = vertical
+        ? c - Offset(0, dir * halfH)
+        : c - Offset(dir * halfW, 0);
+    final a = _toDevice(from, viewSize);
+    final b = _toDevice(to, viewSize);
+    if (a == null || b == null) return;
+    _send(() => _api.postSwipe(
+        _selectedId!, a.x, a.y, b.x, b.y,
+        durationMs: 300));
+  }
+
   void _finishPan(Size viewSize) {
     final start = _panStart;
     final accum = _panAccum;
@@ -356,16 +407,20 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
               )
             else
               _buildNoFramePlaceholder(),
-            GestureDetector(
+            Listener(
               behavior: HitTestBehavior.translucent,
-              onTapUp: (d) => _onTapUp(d, viewSize),
-              onPanStart: _onPanStart,
-              onPanUpdate: _onPanUpdate,
-              onPanEnd: (_) => _finishPan(viewSize),
-              onPanCancel: () {
-                _panStart = null;
-                _panAccum = Offset.zero;
-              },
+              onPointerSignal: (e) => _onWheel(e, viewSize),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTapUp: (d) => _onTapUp(d, viewSize),
+                onPanStart: _onPanStart,
+                onPanUpdate: _onPanUpdate,
+                onPanEnd: (_) => _finishPan(viewSize),
+                onPanCancel: () {
+                  _panStart = null;
+                  _panAccum = Offset.zero;
+                },
+              ),
             ),
           ]),
         ),
