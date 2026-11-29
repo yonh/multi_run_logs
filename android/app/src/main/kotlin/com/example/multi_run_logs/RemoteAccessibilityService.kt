@@ -4,10 +4,16 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 被控端无障碍服务（SPEC §6.6）：把服务端下发的 tap/swipe/key
@@ -26,6 +32,14 @@ class RemoteAccessibilityService : AccessibilityService() {
 
         val isEnabled: Boolean get() = instance != null
 
+        /** 当前前台窗口所属包名（由 TYPE_WINDOW_STATE_CHANGED 事件维护）。 */
+        @Volatile
+        var activePackage: String? = null
+            private set
+
+        /** 窗口变化单调递增序号，供 macro 防误触中断检查（SPEC §6.7）。 */
+        val windowChangeSeq = AtomicLong(0)
+
         /** 在 [x,y]（屏幕物理像素坐标）点击。返回手势是否完成。 */
         fun tap(x: Float, y: Float): Boolean =
             instance?.performTap(x, y) ?: false
@@ -37,6 +51,14 @@ class RemoteAccessibilityService : AccessibilityService() {
         /** 全局按键：back / home / recents。 */
         fun key(key: String): Boolean =
             instance?.performKey(key) ?: false
+
+        /** 采集当前活动窗口的无障碍可见节点树（SPEC §6.7）。 */
+        fun dumpUiTree(maxNodes: Int = 150): JSONObject =
+            instance?.collectUiTree(maxNodes) ?: JSONObject().apply {
+                put("package_name", activePackage ?: JSONObject.NULL)
+                put("window_seq", windowChangeSeq.get())
+                put("nodes", JSONArray())
+            }
     }
 
     override fun onServiceConnected() {
@@ -49,7 +71,12 @@ class RemoteAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // 不消费事件；能力仅为手势注入 + 窗口读取声明。
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            event.packageName?.toString()?.takeIf { it.isNotEmpty() }?.let {
+                activePackage = it
+            }
+            windowChangeSeq.incrementAndGet()
+        }
     }
 
     override fun onInterrupt() {}
@@ -116,5 +143,94 @@ class RemoteAccessibilityService : AccessibilityService() {
         if (!accepted) return false
         latch.await(3, TimeUnit.SECONDS)
         return completed.get()
+    }
+
+    // ---------- UI 树采集（BFS，收集可见可交互/有文本/有 id 的节点） ----------
+
+    private fun collectUiTree(maxNodes: Int): JSONObject {
+        val root = try {
+            rootInActiveWindow
+        } catch (_: Exception) {
+            null
+        }
+        val pkgName = activePackage ?: root?.packageName?.toString()
+        val nodes = JSONArray()
+        if (root != null && maxNodes > 0) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            val maxVisit = (maxNodes * 10).coerceAtLeast(1000)
+            while (queue.isNotEmpty() && nodes.length() < maxNodes && visited < maxVisit) {
+                val node = queue.removeFirst()
+                visited++
+                try {
+                    val textStr = node.text?.toString()
+                    val descStr = node.contentDescription?.toString()
+                    val idStr = node.viewIdResourceName
+                    if (node.isVisibleToUser && (
+                            node.isClickable ||
+                                !textStr.isNullOrEmpty() ||
+                                !descStr.isNullOrEmpty() ||
+                                !idStr.isNullOrEmpty()
+                            )
+                    ) {
+                        val rect = Rect()
+                        node.getBoundsInScreen(rect)
+                        nodes.put(
+                            JSONObject().apply {
+                                put("text", textStr ?: "")
+                                put("desc", descStr ?: "")
+                                put("id", idStr ?: "")
+                                put("cls", node.className?.toString() ?: "")
+                                put("clickable", node.isClickable)
+                                put(
+                                    "bounds",
+                                    JSONArray().apply {
+                                        put(rect.left)
+                                        put(rect.top)
+                                        put(rect.right)
+                                        put(rect.bottom)
+                                    },
+                                )
+                            },
+                        )
+                    }
+                    if (nodes.length() < maxNodes) {
+                        val count = try {
+                            node.childCount
+                        } catch (_: Exception) {
+                            0
+                        }
+                        for (i in 0 until count) {
+                            val child = try {
+                                node.getChild(i)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (child != null) queue.add(child)
+                        }
+                    }
+                } finally {
+                    try {
+                        @Suppress("DEPRECATION")
+                        node.recycle()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            while (queue.isNotEmpty()) {
+                val leftover = queue.removeFirst()
+                try {
+                    @Suppress("DEPRECATION")
+                    leftover.recycle()
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return JSONObject().apply {
+            put("package_name", pkgName ?: JSONObject.NULL)
+            put("window_seq", windowChangeSeq.get())
+            put("nodes", nodes)
+        }
     }
 }

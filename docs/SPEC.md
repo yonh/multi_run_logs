@@ -237,6 +237,31 @@ Mac 端用同一 Flutter 代码库编译出桌面应用查看与操作。
   侧边栏显示设备 meta（分辨率/无障碍/投屏状态）与指令 ack。
 - macOS 下主界面只显示"总览+远控"入口（今日打卡/监控管理是 Android 语义，桌面隐藏）。
 
+## 6.7 快速远控原语（v4，本分支新增）
+
+在 §6.6 基础上增加批量动作宏、无障碍 UI 树采集与安全刹车接口，服务于高帧率自动化代理与防误触保护。
+
+### 新增指令类型
+
+`CMD_TYPES` 扩展至 9 类：`launch|home|tap|swipe|key|view_start|view_stop|macro|ui_dump`。
+
+- `macro`：单条指令顺序执行多步手势/等待（最多 25 步），降低多步操作往返延迟：
+  - `steps`（必填，非空数组，1..25）：每步对象含 `type` ∈ `{tap, swipe, key, wait}` 及对应参数（`wait` 需非负数值 `ms`；`tap`/`swipe`/`key` 同单条指令校验），可选 `delay_ms`（动作后等待毫秒）。
+  - 可选守护字段：`expect_package`（string，前后台包名不一致即中止并 ack `done` + `detail:"interrupted_package_changed:<pkg>"`）、`abort_on_window_change`（bool，窗口序号变化即中止并 ack `done` + `detail:"interrupted_window_changed"`）；`evidence` 返回 `{"completed_steps": N}`。
+- `ui_dump`：无必填参数。被控端采集当前可见无障碍节点树（最多 150 节点），`POST /devices/{id}/ui` 上报后 ack `done`（无障碍未开启 ack `failed accessibility_off`）。
+
+### 新增服务端端点（同样挂 /api/v1，受 `CONSOLE_TOKEN` 保护）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/devices/{id}/commands/cancel_pending` | 安全刹车：将该设备所有 `pending`/`accepted` 指令置 `skipped`（`detail="cancelled_by_guardrail"`），返回 `{"ok":true,"cancelled":N}` |
+| POST | `/devices/{id}/ui` | 内存保存最新 UI 树 JSON（不落 SQLite，按 `META_TRACK_LIMIT` 淘汰最旧设备），附加 `device_id`/`seq`/`updated_at`，返回 `{"ok":true,"seq":N}` |
+| GET | `/devices/{id}/ui` | 返回最新上报 UI 树 JSON；未上报 → 404 |
+
+### meta 扩展字段
+
+`POST/GET /devices/{id}/meta` 保持 `screen_w`/`screen_h`/`accessibility`/`capture` 严格校验不变，同时透传并保存 Android 新版上报的可选字段：`active_package`（string）、`window_seq`（int）、`capabilities`（string[]，如 `["macro","ui_dump"]`）。
+
 ## 7. 验收标准（DoD）
 
 - [ ] `docker compose -f server/docker-compose.yml up --build` 可启动，health 通过。

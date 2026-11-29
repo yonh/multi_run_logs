@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -200,8 +201,10 @@ class RemoteService : Service() {
         val metrics = resources.displayMetrics
         val accessibility = RemoteAccessibilityService.isEnabled
         val capture = CaptureService.running
+        val activePackage = RemoteAccessibilityService.activePackage
+        val windowSeq = RemoteAccessibilityService.windowChangeSeq.get()
         val signature =
-            "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture"
+            "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture|${activePackage ?: ""}|$windowSeq"
         val now = System.currentTimeMillis()
         val stale = now - lastMetaReportAt > META_REFRESH_MS
         if (!force && !stale && signature == lastMetaSignature) return
@@ -212,6 +215,9 @@ class RemoteService : Service() {
             put("screen_h", metrics.heightPixels)
             put("accessibility", accessibility)
             put("capture", capture)
+            if (activePackage != null) put("active_package", activePackage)
+            put("window_seq", windowSeq)
+            put("capabilities", JSONArray(listOf("macro", "ui_dump")))
         }.toString()
         httpPostJson("${serverBase()}/api/v1/devices/$id/meta", body)
     }
@@ -231,7 +237,7 @@ class RemoteService : Service() {
             ack(device, cmdId, "skipped", "device_locked")
             return
         }
-        // §6.6 实时控制类指令先分流；launch/home 走原有路径。
+        // §6.6/§6.7 实时控制与快速远控指令先分流；launch/home 走原有路径。
         when (type) {
             "tap", "swipe" -> {
                 processGesture(device, cmdId, type, argsOf(cmd))
@@ -247,6 +253,14 @@ class RemoteService : Service() {
             }
             "view_stop" -> {
                 processViewStop(device, cmdId)
+                return
+            }
+            "ui_dump" -> {
+                processUiDump(device, cmdId)
+                return
+            }
+            "macro" -> {
+                processMacro(device, cmdId, argsOf(cmd))
                 return
             }
         }
@@ -387,6 +401,174 @@ class RemoteService : Service() {
         ack(device, cmdId, "done")
     }
 
+    /** ui_dump：采集当前界面无障碍树并上报 POST /devices/{id}/ui（SPEC §6.7）。 */
+    private fun processUiDump(device: String, cmdId: Long) {
+        if (!RemoteAccessibilityService.isEnabled) {
+            ack(device, cmdId, "failed", "accessibility_off")
+            return
+        }
+        ack(device, cmdId, "accepted")
+        val dump = RemoteAccessibilityService.dumpUiTree()
+        val code = httpPostJson(
+            "${serverBase()}/api/v1/devices/$device/ui",
+            dump.toString(),
+        )
+        if (code in 200..299) {
+            ack(device, cmdId, "done")
+        } else {
+            ack(device, cmdId, "failed", "ui_upload_failed:$code")
+        }
+    }
+
+    /** macro：顺序执行多步手势/等待，支持锁屏/切包/窗口变化安全中断（SPEC §6.7）。 */
+    private fun processMacro(device: String, cmdId: Long, args: JSONObject) {
+        if (!RemoteAccessibilityService.isEnabled) {
+            ack(device, cmdId, "failed", "accessibility_off")
+            return
+        }
+        val steps = args.optJSONArray("steps")
+        if (steps == null || steps.length() == 0) {
+            ack(device, cmdId, "failed", "bad_args")
+            return
+        }
+        ack(device, cmdId, "accepted")
+        val startWindowSeq = RemoteAccessibilityService.windowChangeSeq.get()
+        val expectPkg = args.optString("expect_package", "").trim()
+        val abortOnWindowChange = args.optBoolean("abort_on_window_change", false)
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+
+        for (idx in 0 until steps.length()) {
+            if (stopped) return
+            if (km.isDeviceLocked) {
+                ack(
+                    device,
+                    cmdId,
+                    "skipped",
+                    "device_locked",
+                    evidence = """{"completed_steps":$idx}""",
+                )
+                return
+            }
+            val activePkg = RemoteAccessibilityService.activePackage
+            if (expectPkg.isNotEmpty() && activePkg != null && activePkg != expectPkg) {
+                ack(
+                    device,
+                    cmdId,
+                    "done",
+                    "interrupted_package_changed:$activePkg",
+                    evidence = """{"completed_steps":$idx}""",
+                )
+                return
+            }
+            if (abortOnWindowChange &&
+                RemoteAccessibilityService.windowChangeSeq.get() != startWindowSeq
+            ) {
+                ack(
+                    device,
+                    cmdId,
+                    "done",
+                    "interrupted_window_changed",
+                    evidence = """{"completed_steps":$idx}""",
+                )
+                return
+            }
+
+            val step = steps.optJSONObject(idx)
+            if (step == null) {
+                ack(
+                    device,
+                    cmdId,
+                    "failed",
+                    "bad_step:$idx",
+                    evidence = """{"completed_steps":$idx}""",
+                )
+                return
+            }
+            val stepErr = executeMacroStep(step, idx)
+            if (stepErr != null) {
+                ack(
+                    device,
+                    cmdId,
+                    "failed",
+                    stepErr,
+                    evidence = """{"completed_steps":$idx}""",
+                )
+                return
+            }
+            val delayMs = step.optLong("delay_ms", 0L)
+            if (delayMs > 0L) {
+                sleepQuiet(delayMs)
+                if (stopped) return
+            }
+        }
+        ack(
+            device,
+            cmdId,
+            "done",
+            null,
+            evidence = """{"completed_steps":${steps.length()}}""",
+        )
+    }
+
+    /** 执行单步 macro 动作，成功返回 null，失败返回 detail 字符串。 */
+    private fun executeMacroStep(step: JSONObject, idx: Int): String? =
+        when (step.optString("type", "")) {
+            "tap" -> {
+                val x = step.optDouble("x", Double.NaN)
+                val y = step.optDouble("y", Double.NaN)
+                if (x.isNaN() || y.isNaN()) {
+                    "bad_step:$idx"
+                } else if (RemoteAccessibilityService.tap(x.toFloat(), y.toFloat())) {
+                    null
+                } else {
+                    "gesture_cancelled:$idx"
+                }
+            }
+            "swipe" -> {
+                val x1 = step.optDouble("x1", Double.NaN)
+                val y1 = step.optDouble("y1", Double.NaN)
+                val x2 = step.optDouble("x2", Double.NaN)
+                val y2 = step.optDouble("y2", Double.NaN)
+                if (x1.isNaN() || y1.isNaN() || x2.isNaN() || y2.isNaN()) {
+                    "bad_step:$idx"
+                } else {
+                    val durationMs = step.optLong("duration_ms", 300L)
+                    if (RemoteAccessibilityService.swipe(
+                            x1.toFloat(),
+                            y1.toFloat(),
+                            x2.toFloat(),
+                            y2.toFloat(),
+                            durationMs,
+                        )
+                    ) {
+                        null
+                    } else {
+                        "gesture_cancelled:$idx"
+                    }
+                }
+            }
+            "key" -> {
+                val key = step.optString("key", "")
+                if (key !in setOf("back", "home", "recents")) {
+                    "bad_step:$idx"
+                } else if (RemoteAccessibilityService.key(key)) {
+                    null
+                } else {
+                    "global_action_failed:$idx"
+                }
+            }
+            "wait" -> {
+                val ms = step.optLong("ms", -1L)
+                if (ms < 0L) {
+                    "bad_step:$idx"
+                } else {
+                    if (ms > 0L) sleepQuiet(ms)
+                    null
+                }
+            }
+            else -> "bad_step:$idx"
+        }
+
     /** view_start 无 token 时发本地通知，引导用户在 App 内完成投屏授权。 */
     private fun notifyConsentNeeded() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -493,10 +675,10 @@ class RemoteService : Service() {
         // ack 失败不重试（下次重投会被去重拦住终态）
     }
 
-    /** 简单 POST JSON（无响应体需求），失败静默。 */
-    private fun httpPostJson(url: String, body: String) {
+    /** 简单 POST JSON（返回 HTTP 状态码，异常返回 -1）。 */
+    private fun httpPostJson(url: String, body: String): Int {
         val conn = URL(url).openConnection() as HttpURLConnection
-        try {
+        return try {
             conn.requestMethod = "POST"
             conn.connectTimeout = 10_000
             conn.readTimeout = 10_000
@@ -506,6 +688,7 @@ class RemoteService : Service() {
             OutputStreamWriter(conn.outputStream).use { it.write(body) }
             conn.responseCode
         } catch (_: Exception) {
+            -1
         } finally {
             conn.disconnect()
         }

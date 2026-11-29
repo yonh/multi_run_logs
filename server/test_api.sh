@@ -460,6 +460,75 @@ check "GET /view 无 id 仍返回页面（提示用法）" "$([ "$CODE" = "200" 
 check "console 每设备含实时控制入口" "$(grep -q '实时控制' "$TMP_DIR/console.html" \
   && grep -q "'/view' + qs" "$TMP_DIR/console.html" && echo true || echo false)"
 
+echo "== §6.7 快速远控原语：macro / ui_dump / /ui / cancel_pending / meta 扩展 =="
+DEVU="dev-uuuu-$RUN_ID"
+DEVX="dev-xxxx-$RUN_ID"
+req PUT "/devices/$DEVU" '{"name":"快速远控机"}' >/dev/null
+req PUT "/devices/$DEVX" '{"name":"刹车机"}' >/dev/null
+
+# macro 合法下发与长轮询透传
+R=$(post_cmd "$DEVU" '{"type":"macro","expect_package":"com.target.app","abort_on_window_change":true,"steps":[{"type":"tap","x":100,"y":200,"delay_ms":50},{"type":"wait","ms":100},{"type":"swipe","x1":10,"y1":20,"x2":30,"y2":40,"duration_ms":200},{"type":"key","key":"back"}]}')
+MACRO_ID=$(jget "$R" "d['id']")
+check "macro = 201 且 steps/守护字段透传" "$([ "$(jget "$R" "(d['type'],len(d['args']['steps']),d['args']['expect_package'],d['args']['abort_on_window_change'])")" = "('macro', 4, 'com.target.app', True)" ] && echo true || echo false)"
+
+# ui_dump 下发
+R=$(post_cmd "$DEVU" '{"type":"ui_dump"}')
+UIDUMP_ID=$(jget "$R" "d['id']")
+check "ui_dump = 201" "$([ "$(jget "$R" "(d['type'],d['args'])")" = "('ui_dump', {})" ] && echo true || echo false)"
+
+# 长轮询拉取 macro + ui_dump
+R=$(curl -s "$BASE/api/v1/devices/$DEVU/commands?after_id=0&wait=2&limit=20" -H "X-Device-Id: $DEVU")
+check "长轮询同时拉到 macro 与 ui_dump" "$([ "$(jget "$R" "[c['id'] for c in d['commands']]")" = "[$MACRO_ID, $UIDUMP_ID]" ] && echo true || echo false)"
+check "长轮询保留 macro steps 内容" "$([ "$(jget "$R" "[c['args']['steps'][0]['type'] for c in d['commands'] if c['id']==$MACRO_ID]")" = "['tap']" ] && echo true || echo false)"
+
+# macro 非法参数校验
+check "macro 缺 steps = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro"}')" = "400" ] && echo true || echo false)"
+check "macro 空 steps = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[]}')" = "400" ] && echo true || echo false)"
+TOO_MANY=$(python3 -c 'import json; print(json.dumps({"type":"macro","steps":[{"type":"wait","ms":10}]*26}))')
+check "macro 超 25 步 = 400" "$([ "$(cmd_code "$DEVU" "$TOO_MANY")" = "400" ] && echo true || echo false)"
+check "macro 步类型非法(launch) = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[{"type":"launch","package_name":"com.a"}]}')" = "400" ] && echo true || echo false)"
+check "macro wait 缺 ms = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[{"type":"wait"}]}')" = "400" ] && echo true || echo false)"
+check "macro wait 负 ms = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[{"type":"wait","ms":-5}]}')" = "400" ] && echo true || echo false)"
+check "macro tap 缺 y = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[{"type":"tap","x":10}]}')" = "400" ] && echo true || echo false)"
+check "macro key 非法枚举 = 400" "$([ "$(cmd_code "$DEVU" '{"type":"macro","steps":[{"type":"key","key":"power"}]}')" = "400" ] && echo true || echo false)"
+
+# /ui 内存树中继
+CODE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/v1/devices/$DEVU/ui" -H "X-Device-Id: $DEVU")
+check "未上报 ui = 404" "$([ "$CODE" = "404" ] && echo true || echo false)"
+CODE=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVU/ui" -H "X-Device-Id: $DEVU" -H 'Content-Type: application/json' -d '[1,2,3]')
+check "POST /ui 非对象 = 400" "$([ "$CODE" = "400" ] && echo true || echo false)"
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVU/ui" -H "X-Device-Id: $DEVU" -H 'Content-Type: application/json' \
+  -d '{"package_name":"com.target.app","window_seq":7,"nodes":[{"text":"签到","clickable":true,"bounds":[10,20,300,120]}]}')
+UI_SEQ1=$(jget "$R" "d['seq']")
+check "POST /ui = 200 且返回递增 seq" "$([ "$(jget "$R" "d['ok']")" = "True" ] && [ "$UI_SEQ1" -ge 1 ] && echo true || echo false)"
+R=$(curl -s "$BASE/api/v1/devices/$DEVU/ui" -H "X-Device-Id: $DEVU")
+check "GET /ui 往返一致且带 device_id/seq/updated_at" "$([ "$(jget "$R" "(d['device_id'],d['seq'],d['package_name'],d['window_seq'],len(d['nodes']),d['updated_at'] is not None)")" = "('$DEVU', $UI_SEQ1, 'com.target.app', 7, 1, True)" ] && echo true || echo false)"
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVU/ui" -H "X-Device-Id: $DEVU" -H 'Content-Type: application/json' -d '{"package_name":"com.target.app","window_seq":8,"nodes":[]}')
+UI_SEQ2=$(jget "$R" "d['seq']")
+check "再次 POST /ui seq 递增" "$([ "$UI_SEQ2" -gt "$UI_SEQ1" ] && echo true || echo false)"
+
+# cancel_pending 安全刹车
+C_PEND=$(jget "$(post_cmd "$DEVX" '{"type":"tap","x":1,"y":2}')" "d['id']")
+C_ACC=$(jget "$(post_cmd "$DEVX" '{"type":"tap","x":3,"y":4}')" "d['id']")
+C_DONE=$(jget "$(post_cmd "$DEVX" '{"type":"home"}')" "d['id']")
+req POST "/devices/$DEVX/commands/$C_ACC/ack" '{"status":"accepted"}' "$DEVX" >/dev/null
+req POST "/devices/$DEVX/commands/$C_DONE/ack" '{"status":"done"}' "$DEVX" >/dev/null
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVX/commands/cancel_pending" -H "X-Device-Id: $DEVX")
+check "cancel_pending 取消 pending+accepted=2 条" "$([ "$(jget "$R" "(d['ok'],d['cancelled'])")" = "(True, 2)" ] && echo true || echo false)"
+R=$(req GET "/devices/$DEVX/commands?limit=10" "" "$DEVX")
+check "cancel_pending 后两条置 skipped+cancelled_by_guardrail 且 done 不变" "$([ "$(jget "$R" "sorted((c['id'],c['status'],c['detail']) for c in d['commands'])")" = "[($C_PEND, 'skipped', 'cancelled_by_guardrail'), ($C_ACC, 'skipped', 'cancelled_by_guardrail'), ($C_DONE, 'done', None)]" ] && echo true || echo false)"
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVX/commands/cancel_pending" -H "X-Device-Id: $DEVX")
+check "再次 cancel_pending 返回 cancelled=0" "$([ "$(jget "$R" "d['cancelled']")" = "0" ] && echo true || echo false)"
+
+# meta 扩展可选字段
+R=$(curl -s -X POST "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM" -H 'Content-Type: application/json' \
+  -d '{"screen_w":1080,"screen_h":2400,"accessibility":true,"capture":true,"active_package":"com.demo","window_seq":12,"capabilities":["macro","ui_dump"]}')
+check "POST meta 保留 active_package/window_seq/capabilities" "$([ "$(jget "$R" "(d['meta']['active_package'],d['meta']['window_seq'],d['meta']['capabilities'])")" = "('com.demo', 12, ['macro', 'ui_dump'])" ] && echo true || echo false)"
+R=$(curl -s "$BASE/api/v1/devices/$DEVM/meta" -H "X-Device-Id: $DEVM")
+check "GET meta 读回扩展字段" "$([ "$(jget "$R" "(d['active_package'],d['window_seq'],d['capabilities'])")" = "('com.demo', 12, ['macro', 'ui_dump'])" ] && echo true || echo false)"
+check "meta active_package 非字符串 = 400" "$([ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVM/meta" -H 'Content-Type: application/json' -d '{"active_package":123}')" = "400" ] && echo true || echo false)"
+check "meta capabilities 非字符串数组 = 400" "$([ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/api/v1/devices/$DEVM/meta" -H 'Content-Type: application/json' -d '{"capabilities":[1,2]}')" = "400" ] && echo true || echo false)"
+
 echo "== 短 TTL / 重投 / 帧过期 / token 校验（临时实例 TTL=6 RETRY=3 FRAME_STALE=1） =="
 AUX_TOKEN="test-token-$RUN_ID"
 AUX_DEV="dev-aux-$RUN_ID"
@@ -535,6 +604,16 @@ if AUX_BIN=$(resolve_bin) && [ -n "$AUX_BIN" ]; then
     R=$(curl -s "$ABASE/view?id=$AUX_DEV&token=$AUX_TOKEN")
     check "/view 注入真实 token 与设备 id" "$(printf '%s' "$R" | grep -q "const ADMIN_TOKEN = \"$AUX_TOKEN\";" \
       && printf '%s' "$R" | grep -q "const DEVICE_ID = \"$AUX_DEV\";" && echo true || echo false)"
+
+    echo "-- token 校验：§6.7 新端点 --"
+    check "POST /ui 无 token = 401" "$([ "$(code_of POST "/devices/$AUX_DEV/ui" '{"nodes":[]}')" = "401" ] && echo true || echo false)"
+    check "POST /ui 错 token = 403" "$([ "$(code_of POST "/devices/$AUX_DEV/ui" '{"nodes":[]}' -H 'X-Admin-Token: wrong')" = "403" ] && echo true || echo false)"
+    check "POST /ui header 正确 = 200" "$([ "$(code_of POST "/devices/$AUX_DEV/ui" '{"nodes":[]}' -H "X-Admin-Token: $AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "GET /ui 无 token = 401" "$([ "$(code_of GET "/devices/$AUX_DEV/ui")" = "401" ] && echo true || echo false)"
+    check "GET /ui ?token= 正确 = 200" "$([ "$(code_of GET "/devices/$AUX_DEV/ui?token=$AUX_TOKEN")" = "200" ] && echo true || echo false)"
+    check "POST /commands/cancel_pending 无 token = 401" "$([ "$(code_of POST "/devices/$AUX_DEV/commands/cancel_pending" '{}')" = "401" ] && echo true || echo false)"
+    check "POST /commands/cancel_pending 错 token = 403" "$([ "$(code_of POST "/devices/$AUX_DEV/commands/cancel_pending" '{}' -H 'X-Admin-Token: wrong')" = "403" ] && echo true || echo false)"
+    check "POST /commands/cancel_pending header 正确 = 200" "$([ "$(code_of POST "/devices/$AUX_DEV/commands/cancel_pending" '{}' -H "X-Admin-Token: $AUX_TOKEN")" = "200" ] && echo true || echo false)"
 
     echo "-- 帧过期 → 204（此处 FRAME_STALE_SECS=1） --"
     code_of POST "/devices/$AUX_DEV/frames?w=720&h=1600&token=$AUX_TOKEN" "$AFRAME" >/dev/null

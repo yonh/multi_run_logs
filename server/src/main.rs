@@ -40,6 +40,9 @@ struct AppState {
     frames: FrameHub,
     /// 设备实时 meta（分辨率/无障碍/投屏状态），纯内存。
     meta: Arc<Mutex<HashMap<String, Value>>>,
+    /// 设备最新无障碍 UI 树（SPEC §6.7），纯内存不落库。
+    ui_dumps: Arc<Mutex<HashMap<String, Value>>>,
+    ui_seq: Arc<AtomicU64>,
     /// 长轮询写 last_seen_at 的节流记录（每设备 >60s 才写一次）。
     seen_write: Arc<Mutex<HashMap<String, DateTime<Utc>>>>,
     /// 指令 TTL 秒数（默认 300 = 5min）与重投间隔秒数（默认 90）。
@@ -55,10 +58,20 @@ const SEEN_THROTTLE_SECS: i64 = 60;
 const POLL_MAX_WAIT_SECS: u64 = 120;
 const CMD_STATES: [&str; 6] = ["pending", "accepted", "done", "failed", "skipped", "expired"];
 const CMD_TERMINAL: [&str; 4] = ["done", "failed", "skipped", "expired"];
-/// 指令 type 白名单（SPEC §6.6）；launch/home 之外为实时控制指令。
-const CMD_TYPES: [&str; 7] = [
-    "launch", "home", "tap", "swipe", "key", "view_start", "view_stop",
+/// 指令 type 白名单（SPEC §6.6/§6.7）；launch/home 之外为实时/快速控制指令。
+const CMD_TYPES: [&str; 9] = [
+    "launch",
+    "home",
+    "tap",
+    "swipe",
+    "key",
+    "view_start",
+    "view_stop",
+    "macro",
+    "ui_dump",
 ];
+const MACRO_MAX_STEPS: usize = 25;
+const MACRO_STEP_TYPES: [&str; 4] = ["tap", "swipe", "key", "wait"];
 /// key 指令的全局动作枚举（performGlobalAction）。
 const KEY_ACTIONS: [&str; 3] = ["back", "home", "recents"];
 /// GET /frame 的默认帧新鲜期：超过该秒数视为无帧（SPEC §6.6，可用环境变量覆盖）。
@@ -208,6 +221,7 @@ fn is_high_freq_path(path: &str) -> bool {
         || path.ends_with("/frames")
         || path.ends_with("/frames/stream")
         || path.ends_with("/frame")
+        || path.ends_with("/ui")
 }
 
 /// 中间件：带 X-Device-Id 的每个请求都刷新该设备 last_seen_at（SPEC §3）；
@@ -981,7 +995,83 @@ fn require_num_arg(args: &Map<String, Value>, key: &str, errs: &mut Vec<String>)
     }
 }
 
-/// 指令参数校验（SPEC §6.6）：白名单 type 之外的参数只做"必填 + 数值类型"检查，
+fn validate_non_neg_num(v: &Value, label: &str, errs: &mut Vec<String>) {
+    match v.as_f64() {
+        Some(n) if n >= 0.0 && n.is_finite() => {}
+        Some(_) => errs.push(format!("{label} must be a non-negative number")),
+        None => errs.push(format!("{label} must be a number")),
+    }
+}
+
+/// macro 指令参数校验（SPEC §6.7）：steps 为 1..=25 步数组，每步仅允许 tap|swipe|key|wait。
+fn validate_macro_args(args: &Map<String, Value>, errs: &mut Vec<String>) {
+    if let Some(v) = args.get("expect_package") {
+        if !v.is_null() && !v.is_string() {
+            errs.push("expect_package must be a string".into());
+        }
+    }
+    if let Some(v) = args.get("abort_on_window_change") {
+        if !v.is_null() && !v.is_boolean() {
+            errs.push("abort_on_window_change must be a boolean".into());
+        }
+    }
+    let steps = match args.get("steps") {
+        None => {
+            errs.push("steps is required".into());
+            return;
+        }
+        Some(Value::Array(arr)) => arr,
+        Some(_) => {
+            errs.push("steps must be an array".into());
+            return;
+        }
+    };
+    if steps.is_empty() {
+        errs.push("steps must not be empty".into());
+        return;
+    }
+    if steps.len() > MACRO_MAX_STEPS {
+        errs.push(format!("steps exceeds max {MACRO_MAX_STEPS}"));
+        return;
+    }
+    for (idx, item) in steps.iter().enumerate() {
+        let step_map = match item.as_object() {
+            Some(m) => m,
+            None => {
+                errs.push(format!("steps[{idx}] must be an object"));
+                continue;
+            }
+        };
+        let step_type = match step_map.get("type").and_then(Value::as_str) {
+            Some(t) if MACRO_STEP_TYPES.contains(&t) => t,
+            _ => {
+                errs.push(format!(
+                    "steps[{idx}].type must be one of {}",
+                    MACRO_STEP_TYPES.join("|")
+                ));
+                continue;
+            }
+        };
+        match step_type {
+            "wait" => match step_map.get("ms") {
+                None => errs.push(format!("steps[{idx}].ms is required")),
+                Some(v) => validate_non_neg_num(v, &format!("steps[{idx}].ms"), errs),
+            },
+            _ => {
+                if let Err(e) = validate_command_args(step_type, step_map) {
+                    errs.push(format!("steps[{idx}]: {e}"));
+                }
+            }
+        }
+        if let Some(v) = step_map.get("delay_ms") {
+            if !v.is_null() {
+                validate_non_neg_num(v, &format!("steps[{idx}].delay_ms"), errs);
+            }
+        }
+    }
+}
+
+/// 指令参数校验（SPEC §6.6/§6.7）：白名单 type 之外的参数只做"必填 + 数值类型"检查，
 /// 通过后整包原样存进 commands.args，被控端长轮询拿到即可直接执行。
 fn validate_command_args(kind: &str, args: &Map<String, Value>) -> Result<(), String> {
     let mut errs: Vec<String> = Vec::new();
@@ -1004,7 +1094,8 @@ fn validate_command_args(kind: &str, args: &Map<String, Value>) -> Result<(), St
                 }
             }
         },
-        // launch/home/view_start/view_stop：无额外参数要求。
+        "macro" => validate_macro_args(args, &mut errs),
+        // launch/home/view_start/view_stop/ui_dump：无额外参数要求。
         _ => {}
     }
     if errs.is_empty() {
@@ -1220,6 +1311,34 @@ async fn post_ack(
             "ok": true, "changed": changed, "duplicate": !changed,
             "note": note, "command": cmd,
         })))
+    })
+    .await
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+}
+
+/// POST /devices/{id}/commands/cancel_pending：安全刹车（SPEC §6.7）。
+/// 将该设备所有未终结指令（pending/accepted）置为 skipped(cancelled_by_guardrail)。
+async fn cancel_pending(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<ConsoleQuery>,
+) -> ApiResult {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return Err(e);
+    }
+    let db = s.db.clone();
+    let now = ts_now();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.lock().unwrap();
+        let cancelled = conn
+            .execute(
+                "UPDATE commands SET status='skipped', detail='cancelled_by_guardrail', updated_at=?1
+                 WHERE device_id=?2 AND status IN ('pending','accepted')",
+                params![now, device_id],
+            )
+            .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        Ok(Json(json!({"ok": true, "cancelled": cancelled})))
     })
     .await
     .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
@@ -1486,15 +1605,83 @@ fn meta_flag(body: &Value, key: &str, errs: &mut Vec<String>) -> bool {
     }
 }
 
-/// meta body 校验：分辨率必须是正整数；能力位允许缺省（按 false 处理）。
-fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool), String> {
+/// 内存 Map（meta / ui_dumps）超设备数上限时按 updated_at 淘汰最旧条目。
+fn evict_oldest_if_needed(map: &mut HashMap<String, Value>, device_id: &str, limit: usize) {
+    if map.contains_key(device_id) {
+        return;
+    }
+    while map.len() >= limit {
+        let oldest = map
+            .iter()
+            .min_by(|a, b| {
+                let ta = a.1["updated_at"].as_str().unwrap_or("");
+                let tb = b.1["updated_at"].as_str().unwrap_or("");
+                ta.cmp(tb)
+            })
+            .map(|(k, _)| k.clone());
+        match oldest {
+            Some(k) => {
+                map.remove(&k);
+            }
+            None => break,
+        }
+    }
+}
+
+struct ExtraMeta {
+    active_package: Option<String>,
+    window_seq: Option<i64>,
+    capabilities: Option<Vec<Value>>,
+}
+
+/// meta body 校验：分辨率必须是正整数；能力位允许缺省（按 false 处理）；
+/// 新版 Android 客户端附带的可选字段（active_package/window_seq/capabilities）做类型检查后保留。
+fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool, ExtraMeta), String> {
     let mut errs: Vec<String> = Vec::new();
     let screen_w = meta_dim(body, "screen_w", &mut errs);
     let screen_h = meta_dim(body, "screen_h", &mut errs);
     let accessibility = meta_flag(body, "accessibility", &mut errs);
     let capture = meta_flag(body, "capture", &mut errs);
+
+    let active_package = match body.get("active_package") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(_) => {
+            errs.push("active_package must be a string".into());
+            None
+        }
+    };
+    let window_seq = match body.get("window_seq") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) => Some(n),
+            None => {
+                errs.push("window_seq must be an integer".into());
+                None
+            }
+        },
+    };
+    let capabilities = match body.get("capabilities") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(arr)) if arr.iter().all(Value::is_string) => Some(arr.clone()),
+        Some(_) => {
+            errs.push("capabilities must be an array of strings".into());
+            None
+        }
+    };
+
     if errs.is_empty() {
-        Ok((screen_w, screen_h, accessibility, capture))
+        Ok((
+            screen_w,
+            screen_h,
+            accessibility,
+            capture,
+            ExtraMeta {
+                active_package,
+                window_seq,
+                capabilities,
+            },
+        ))
     } else {
         Err(errs.join("; "))
     }
@@ -1511,17 +1698,30 @@ async fn post_meta(
     if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
         return Err(e);
     }
-    let (screen_w, screen_h, accessibility, capture) =
+    let (screen_w, screen_h, accessibility, capture, extra) =
         parse_meta(&body).map_err(|m| err(StatusCode::BAD_REQUEST, m))?;
-    let record = json!({
-        "device_id": device_id,
-        "screen_w": screen_w,
-        "screen_h": screen_h,
-        "accessibility": accessibility,
-        "capture": capture,
-        "updated_at": now_iso(),
-    });
-    s.meta.lock().unwrap().insert(device_id, record.clone());
+    let mut record = Map::new();
+    record.insert("device_id".into(), json!(device_id));
+    record.insert("screen_w".into(), json!(screen_w));
+    record.insert("screen_h".into(), json!(screen_h));
+    record.insert("accessibility".into(), json!(accessibility));
+    record.insert("capture".into(), json!(capture));
+    if let Some(pkg) = extra.active_package {
+        record.insert("active_package".into(), json!(pkg));
+    }
+    if let Some(seq) = extra.window_seq {
+        record.insert("window_seq".into(), json!(seq));
+    }
+    if let Some(caps) = extra.capabilities {
+        record.insert("capabilities".into(), Value::Array(caps));
+    }
+    record.insert("updated_at".into(), json!(now_iso()));
+    let record = Value::Object(record);
+    {
+        let mut guard = s.meta.lock().unwrap();
+        evict_oldest_if_needed(&mut guard, &device_id, META_TRACK_LIMIT);
+        guard.insert(device_id, record.clone());
+    }
     Ok(Json(json!({"ok": true, "meta": record})))
 }
 
@@ -1540,6 +1740,53 @@ async fn get_meta(
         None => Err(err(
             StatusCode::NOT_FOUND,
             "meta not reported yet",
+        )),
+    }
+}
+
+/// POST /devices/{id}/ui：被控端上报最新无障碍 UI 树 JSON（内存保存，不落 SQLite，SPEC §6.7）。
+async fn post_ui(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<ConsoleQuery>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return Err(e);
+    }
+    let mut obj = match body {
+        Value::Object(m) => m,
+        _ => return Err(err(StatusCode::BAD_REQUEST, "ui dump body must be a json object")),
+    };
+    let seq = s.ui_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    obj.insert("device_id".into(), json!(device_id));
+    obj.insert("seq".into(), json!(seq));
+    obj.insert("updated_at".into(), json!(now_iso()));
+    let record = Value::Object(obj);
+    {
+        let mut guard = s.ui_dumps.lock().unwrap();
+        evict_oldest_if_needed(&mut guard, &device_id, META_TRACK_LIMIT);
+        guard.insert(device_id, record);
+    }
+    Ok(Json(json!({"ok": true, "seq": seq})))
+}
+
+/// GET /devices/{id}/ui：读取被控端最新上报的 UI 树 JSON；未上报 → 404（SPEC §6.7）。
+async fn get_ui(
+    State(s): State<AppState>,
+    Path(device_id): Path<String>,
+    headers: HeaderMap,
+    Query(q): Query<ConsoleQuery>,
+) -> ApiResult {
+    if let Some(e) = require_admin(&s, &headers, q.token.as_deref()) {
+        return Err(e);
+    }
+    match s.ui_dumps.lock().unwrap().get(&device_id).cloned() {
+        Some(record) => Ok(Json(record)),
+        None => Err(err(
+            StatusCode::NOT_FOUND,
+            "ui dump not reported yet",
         )),
     }
 }
@@ -1597,6 +1844,8 @@ async fn main() {
             stale: StdDuration::from_secs(frame_stale_secs),
         },
         meta: Arc::new(Mutex::new(HashMap::new())),
+        ui_dumps: Arc::new(Mutex::new(HashMap::new())),
+        ui_seq: Arc::new(AtomicU64::new(0)),
         seen_write: Arc::new(Mutex::new(HashMap::new())),
         cmd_ttl_secs: std::env::var("COMMAND_TTL_SECS")
             .ok()
@@ -1624,6 +1873,10 @@ async fn main() {
             post(post_command).get(get_commands),
         )
         .route(
+            "/devices/{device_id}/commands/cancel_pending",
+            post(cancel_pending),
+        )
+        .route(
             "/devices/{device_id}/commands/{cmd_id}/ack",
             post(post_ack),
         )
@@ -1633,6 +1886,10 @@ async fn main() {
         .route(
             "/devices/{device_id}/meta",
             post(post_meta).get(get_meta),
+        )
+        .route(
+            "/devices/{device_id}/ui",
+            post(post_ui).get(get_ui),
         )
         .route("/summary", get(get_summary))
         .layer(middleware::from_fn_with_state(

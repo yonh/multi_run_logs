@@ -36,26 +36,58 @@ Map<String, dynamic> commandRequestBody(
       ...?args,
     };
 
-/// 被控端能力快照（SPEC §6.6 POST/GET /devices/{id}/meta）。
+/// 构造 `ui_dump` 指令请求体（SPEC §6.7）。
+Map<String, dynamic> uiDumpCommandBody() => commandRequestBody('ui_dump');
+
+/// 构造 `macro` 批量动作指令请求体（SPEC §6.7）。
+Map<String, dynamic> macroCommandBody(
+  List<Map<String, dynamic>> steps, {
+  String? expectPackage,
+  bool? abortOnWindowChange,
+}) =>
+    commandRequestBody(
+      'macro',
+      args: {
+        'steps': steps,
+        'expect_package': ?expectPackage,
+        'abort_on_window_change': ?abortOnWindowChange,
+      },
+    );
+
+/// 被控端能力快照（SPEC §6.6/§6.7 POST/GET /devices/{id}/meta）。
 /// screen_w/screen_h 为坐标空间：主控端把画面内坐标按此换算后被控端直接使用。
 class DeviceMeta {
   final int screenW;
   final int screenH;
   final bool accessibility;
   final bool capture;
+  final String? activePackage;
+  final int? windowSeq;
+  final List<String> capabilities;
 
   const DeviceMeta({
     required this.screenW,
     required this.screenH,
     this.accessibility = false,
     this.capture = false,
+    this.activePackage,
+    this.windowSeq,
+    this.capabilities = const [],
   });
+
+  bool hasCapability(String capability) => capabilities.contains(capability);
 
   factory DeviceMeta.fromJson(Map<String, dynamic> j) => DeviceMeta(
         screenW: (j['screen_w'] as num?)?.toInt() ?? 0,
         screenH: (j['screen_h'] as num?)?.toInt() ?? 0,
         accessibility: j['accessibility'] as bool? ?? false,
         capture: j['capture'] as bool? ?? false,
+        activePackage: j['active_package'] as String?,
+        windowSeq: (j['window_seq'] as num?)?.toInt(),
+        capabilities: (j['capabilities'] as List?)
+                ?.whereType<String>()
+                .toList() ??
+            const [],
       );
 }
 

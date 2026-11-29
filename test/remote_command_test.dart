@@ -38,6 +38,64 @@ void main() {
         {'type': 'launch', 'package_name': 'com.x'},
       );
     });
+
+    test('uiDumpCommandBody 与 macroCommandBody 构造 (SPEC §6.7)', () {
+      expect(uiDumpCommandBody(), {'type': 'ui_dump'});
+
+      final body = macroCommandBody(
+        [
+          {'type': 'tap', 'x': 100, 'y': 200, 'delay_ms': 150},
+          {'type': 'wait', 'ms': 300},
+          {'type': 'key', 'key': 'back'},
+        ],
+        expectPackage: 'com.example.target',
+        abortOnWindowChange: true,
+      );
+      expect(body['type'], 'macro');
+      expect(body['expect_package'], 'com.example.target');
+      expect(body['abort_on_window_change'], isTrue);
+      expect((body['steps'] as List).length, 3);
+      expect((body['args'] as Map<String, dynamic>)['expect_package'],
+          'com.example.target');
+
+      final minimal = macroCommandBody([
+        {'type': 'wait', 'ms': 50},
+      ]);
+      expect(minimal.containsKey('expect_package'), isFalse);
+      expect(minimal.containsKey('abort_on_window_change'), isFalse);
+    });
+
+    test('DeviceMeta 解析可选字段 active_package / window_seq / capabilities', () {
+      final legacy = DeviceMeta.fromJson({
+        'screen_w': 1080,
+        'screen_h': 2400,
+        'accessibility': true,
+        'capture': false,
+      });
+      expect(legacy.screenW, 1080);
+      expect(legacy.screenH, 2400);
+      expect(legacy.accessibility, isTrue);
+      expect(legacy.capture, isFalse);
+      expect(legacy.activePackage, isNull);
+      expect(legacy.windowSeq, isNull);
+      expect(legacy.capabilities, isEmpty);
+      expect(legacy.hasCapability('macro'), isFalse);
+
+      final modern = DeviceMeta.fromJson({
+        'screen_w': 1080,
+        'screen_h': 2400,
+        'accessibility': true,
+        'capture': true,
+        'active_package': 'com.example.shop',
+        'window_seq': 42,
+        'capabilities': ['macro', 'ui_dump'],
+      });
+      expect(modern.activePackage, 'com.example.shop');
+      expect(modern.windowSeq, 42);
+      expect(modern.capabilities, ['macro', 'ui_dump']);
+      expect(modern.hasCapability('macro'), isTrue);
+      expect(modern.hasCapability('ui_dump'), isTrue);
+    });
   });
 
   group('指令状态机文案映射', () {
