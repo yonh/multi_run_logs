@@ -51,3 +51,6 @@ app.*.map.json
 # Headless browser profiles from prototype quality tests
 docs/prototypes/checkin-home-v4-2026-10-06/quality-test/v4-forward/chrome/
 docs/prototypes/checkin-home-v4-2026-10-06/quality-test/v4-forward/chrome2/
+
+# Volatile per-run playlist cooldown state
+docs/game-skills/playlist_state.json

@@ -1,0 +1,225 @@
+{
+  "pkg": "archetype_farming",
+  "updated_at": 1795951452.391916,
+  "q_table": {
+    "plot::pest": {
+      "slot_type": "plot",
+      "visual_state": "pest",
+      "attempts": 2,
+      "effective_count": 0,
+      "noop_count": 0,
+      "popup_count": 2,
+      "trap_count": 0,
+      "q_value": -1.5,
+      "ema_diff": 0.08462
+    },
+    "plot::harvest_cash": {
+      "slot_type": "plot",
+      "visual_state": "harvest_cash",
+      "attempts": 2,
+      "effective_count": 2,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.07417
+    },
+    "brew::brew_ready": {
+      "slot_type": "brew",
+      "visual_state": "brew_ready",
+      "attempts": 0,
+      "effective_count": 0,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 0.5,
+      "ema_diff": 0.0
+    },
+    "fish_pond::restock_bubble": {
+      "slot_type": "fish_pond",
+      "visual_state": "restock_bubble",
+      "attempts": 1,
+      "effective_count": 1,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.015
+    },
+    "livestock_pen::restock_bubble": {
+      "slot_type": "livestock_pen",
+      "visual_state": "restock_bubble",
+      "attempts": 7,
+      "effective_count": 6,
+      "noop_count": 1,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 0.7942,
+      "ema_diff": 0.14927
+    },
+    "livestock_pen::harvest_cash": {
+      "slot_type": "livestock_pen",
+      "visual_state": "harvest_cash",
+      "attempts": 1,
+      "effective_count": 1,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.12044
+    }
+  },
+  "timings": {
+    "plot_tap": {
+      "category": "plot_tap",
+      "delay_ms": 320,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 6,
+      "backoffs": 0
+    },
+    "popup_close": {
+      "category": "popup_close",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    },
+    "nav_switch": {
+      "category": "nav_switch",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    }
+  },
+  "popup_reflexes": [
+    {
+      "reflex_id": "7ef2a50a66",
+      "dhash_hex": "39220354579b7a320f241ec98f830b38e6734ce299c4301c614a5322a4cdbb41",
+      "center_rgb": [
+        193.54,
+        178.26,
+        146.92
+      ],
+      "action_type": "tap",
+      "x": 643,
+      "y": 444,
+      "label": "close_pest_ad_modal",
+      "notes": "Safe X close on pest video-ad modal; avoids video button",
+      "hits": 0,
+      "created_at": 1795949486.640254,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "e009e54280",
+      "dhash_hex": "3922037491d92bb277646ec8cd939b237646ec8dd91ab3066618d322a4cd930d",
+      "center_rgb": [
+        239.31,
+        232.21,
+        215.83
+      ],
+      "action_type": "tap",
+      "x": 359,
+      "y": 1240,
+      "label": "plant_all_herbs",
+      "notes": "Safe 一键种植 button inside 种植药材 modal; no video icon",
+      "hits": 0,
+      "created_at": 1795949601.53867,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "9836be9224",
+      "dhash_hex": "398206f489db0312076ce65dcc986330c6c125b24b6496d92493d326a4cd819f",
+      "center_rgb": [
+        215.48,
+        214.31,
+        185.43
+      ],
+      "action_type": "tap",
+      "x": 355,
+      "y": 722,
+      "label": "pharmacy_start_brew",
+      "notes": "Exact green 开始制药 button center (355, 722) inside 药房 modal",
+      "hits": 0,
+      "created_at": 1795949640.829269,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "1c9844a7aa",
+      "dhash_hex": "392206f489db0333e067c0cf819e433286c125b24b6496d92493d326a4cd819f",
+      "center_rgb": [
+        205.9,
+        206.85,
+        171.37
+      ],
+      "action_type": "tap",
+      "x": 666,
+      "y": 250,
+      "label": "close_pharmacy_brewing",
+      "notes": "Safe X close button on 药房 brewing modal (allowed by modal guard)",
+      "hits": 0,
+      "created_at": 1795949876.774782,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "a331bafa07",
+      "dhash_hex": "39220b7491d831b2676466c98d91ab263646ec90192033166638d322a6cd938d",
+      "center_rgb": [
+        242.54,
+        233.1,
+        221.92
+      ],
+      "action_type": "tap",
+      "x": 359,
+      "y": 1240,
+      "label": "restock_all_animals",
+      "notes": "Safe 一键养殖 button inside 动物药材 modal; no video icon",
+      "hits": 0,
+      "created_at": 1795950189.6197062,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "20a1ea11f5",
+      "dhash_hex": "043e3c3d4869819395e758ceb19a831ece718cec98f170feebcf55aab875b893",
+      "center_rgb": [
+        187.31,
+        165.98,
+        145.36
+      ],
+      "action_type": "tap",
+      "x": 597,
+      "y": 447,
+      "label": "close_super_harvest_ad_modal",
+      "notes": "Safe X close on 超级丰收 (可翻12倍 翻倍收获) video ad modal",
+      "hits": 0,
+      "created_at": 1795951399.4605088,
+      "card_dhash_hex": "e087e21ccd9df717661fe83ae21a5074a5c55b8aa7784761870f03fdbb1d181d"
+    },
+    {
+      "reflex_id": "a7d48aba9e",
+      "dhash_hex": "2102027484d919b237613cc9d9922b1cce719ce2598433166600c222a4cd028d",
+      "center_rgb": [
+        196.0,
+        192.14,
+        172.61
+      ],
+      "action_type": "tap",
+      "x": 643,
+      "y": 444,
+      "label": "close_unlock_species_modal",
+      "notes": "Safe X close on 解锁甲鱼 / unlock species modal (avoids ▶ 免费解锁)",
+      "hits": 0,
+      "created_at": 1795951452.391881,
+      "card_dhash_hex": "832d067a8d90c24cf199072e1a1c3038e0e1c7c3178620081814306c60900a6c"
+    }
+  ],
+  "stats": {
+    "baseline_action_ms": 3000.0,
+    "total_steps": 0,
+    "total_step_ms": 0.0,
+    "avg_action_ms": 500.0
+  }
+}

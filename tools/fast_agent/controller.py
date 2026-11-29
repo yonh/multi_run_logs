@@ -311,6 +311,29 @@ class DeviceController:
         )
         return self._meta
 
+    def fetch_status(self) -> dict[str, Any]:
+        """Fetch live device status including enabled/tracked packages."""
+        return self._request_json("GET", f"/api/v1/devices/{self.device_id}/status")
+
+    def launch_app(self, package_name: str, timeout_ms: int = 26000) -> tuple[str, str, float]:
+        """Send a launch command for package_name and poll until terminal ack."""
+        res = self.execute_launch(package_name, timeout_ms=timeout_ms)
+        return res["cmd_id"], res["status"], res["ack_ms"]
+
+    def execute_launch(
+        self, package_name: str, timeout_ms: int = 26000
+    ) -> dict[str, Any]:
+        """Send a launch command and poll until RemoteService confirms ACTIVITY_RESUMED or fails."""
+        cmd_id = self._post_command({"type": "launch", "package_name": package_name})
+        status, ack_ms, detail = self._poll_command_detail(cmd_id, timeout_ms=timeout_ms)
+        return {
+            "ok": status == "done",
+            "cmd_id": cmd_id,
+            "status": status,
+            "ack_ms": ack_ms,
+            "detail": detail,
+        }
+
     def fetch_frame(self) -> FrameSnapshot:
         status, headers, data = self._request(
             "GET", f"/api/v1/devices/{self.device_id}/frame"
@@ -367,9 +390,9 @@ class DeviceController:
         cmd_id = resp.get("id") or resp.get("commandId") or resp.get("cmd_id") or ""
         return str(cmd_id)
 
-    def _poll_command(
+    def _poll_command_detail(
         self, cmd_id: str, timeout_ms: Optional[int] = None
-    ) -> tuple[str, float]:
+    ) -> tuple[str, float, str]:
         t0 = time.monotonic()
         deadline = t0 + (timeout_ms or self.cmd_timeout_ms) / 1000.0
         sleep_s = self.poll_interval_ms / 1000.0
@@ -387,11 +410,18 @@ class DeviceController:
                 if not cmd_id or item_id == cmd_id:
                     status = str(item.get("status", "pending")).lower()
                     if status in self.TERMINAL_STATUSES:
-                        return status, (time.monotonic() - t0) * 1000.0
+                        detail = str(item.get("detail") or item.get("error") or "")
+                        return status, (time.monotonic() - t0) * 1000.0, detail
                     break
             if time.monotonic() >= deadline:
-                return "timeout", (time.monotonic() - t0) * 1000.0
+                return "timeout", (time.monotonic() - t0) * 1000.0, "poll_timeout"
             time.sleep(sleep_s)
+
+    def _poll_command(
+        self, cmd_id: str, timeout_ms: Optional[int] = None
+    ) -> tuple[str, float]:
+        status, ack_ms, _ = self._poll_command_detail(cmd_id, timeout_ms=timeout_ms)
+        return status, ack_ms
 
     def wait_for_frame_advance(
         self, prev_seq: int, timeout_ms: int = 1200, poll_ms: int = 35
@@ -537,22 +567,27 @@ class DeviceController:
             after_frame=after_frame,
         )
 
-    def execute_back(
+    def execute_key(
         self,
+        key: str,
         before_frame: Optional[FrameSnapshot] = None,
         check_settle: bool = True,
         noop_diff_thresh: float = 0.015,
     ) -> TapResult:
         t0 = time.monotonic()
-        if before_frame is None:
+        if before_frame is None and check_settle:
             before_frame = self.fetch_frame()
-        cmd_id = self._post_command({"type": "key", "key": "back"})
+        cmd_id = self._post_command({"type": "key", "key": key})
         cmd_status, ack_ms = self._poll_command(cmd_id)
-        if check_settle:
+        if check_settle and before_frame is not None:
             after_frame, roi_diff = self.wait_for_settle(before_frame)
+            before_seq = before_frame.seq
+            after_seq = after_frame.seq
         else:
-            after_frame = self.wait_for_frame_advance(before_frame.seq, timeout_ms=500)
-            roi_diff = compute_roi_diff(before_frame.image, after_frame.image)
+            after_frame = None
+            roi_diff = 0.0
+            before_seq = before_frame.seq if before_frame else 0
+            after_seq = before_seq
         total_ms = (time.monotonic() - t0) * 1000.0
         ok = cmd_status == "done"
         return TapResult(
@@ -567,9 +602,22 @@ class DeviceController:
             frame_y=0,
             dev_x=0,
             dev_y=0,
-            before_seq=before_frame.seq,
-            after_seq=after_frame.seq,
+            before_seq=before_seq,
+            after_seq=after_seq,
             after_frame=after_frame,
+        )
+
+    def execute_back(
+        self,
+        before_frame: Optional[FrameSnapshot] = None,
+        check_settle: bool = True,
+        noop_diff_thresh: float = 0.015,
+    ) -> TapResult:
+        return self.execute_key(
+            "back",
+            before_frame=before_frame,
+            check_settle=check_settle,
+            noop_diff_thresh=noop_diff_thresh,
         )
 
     def execute_sequence(

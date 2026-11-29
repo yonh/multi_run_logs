@@ -1,0 +1,149 @@
+{
+  "packages": {
+    "com.fyhk.ylsf": {
+      "label": "一路顺风",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.yyxh.wjgz": {
+      "label": "万箭归宗",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hxy.fyzs": {
+      "label": "丰衣足食",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.hnsd.txy": {
+      "label": "套小羊",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.nndsgd.neet": {
+      "label": "奶奶的水果店",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.sm.xxyj": {
+      "label": "小小羊圈",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.gxdmd.kxhhl": {
+      "label": "开心合合乐",
+      "archetype": "merge",
+      "layout": "auto"
+    },
+    "com.xjhc.kxhjt": {
+      "label": "开心画箭头",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hnsy.hjdxy": {
+      "label": "怀旧的小院",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.knqly.yysg": {
+      "label": "悠悠时光",
+      "archetype": "farming",
+      "layout": "courtyard_4x2"
+    },
+    "com.bocix.lgqgi": {
+      "label": "我爱喝果汁",
+      "archetype": "merge",
+      "layout": "auto"
+    },
+    "com.gxxx.nlgj": {
+      "label": "挪了个箭",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hndk.llgc": {
+      "label": "捞了个菜",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.ys.tlhsj": {
+      "label": "桃李好时节",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.mxbs.ys": {
+      "label": "梦想巴士",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hndk.zyzz": {
+      "label": "治愈猪猪",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.yoloapk.sndpz.huawei": {
+      "label": "烧脑的瓶子",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hnscsj.yydny": {
+      "label": "爷爷的农院",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.ys.bcsx": {
+      "label": "百草生香",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.hainanykgs.zxdfd": {
+      "label": "真香大饭店",
+      "archetype": "farming",
+      "layout": "auto"
+    },
+    "com.xy.jdxx": {
+      "label": "简单修仙",
+      "archetype": "checkin",
+      "layout": "auto"
+    },
+    "com.jthk.dygxm": {
+      "label": "箭头向前冲",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.ldlzc.neet": {
+      "label": "老大来找茬",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hndk.jyxns": {
+      "label": "解压小能手",
+      "archetype": "puzzle",
+      "layout": "auto"
+    },
+    "com.hebuting.qingsong": {
+      "label": "轻松合不停",
+      "archetype": "merge",
+      "layout": "auto"
+    },
+    "com.linmenfu.jin": {
+      "label": "金福临门",
+      "archetype": "checkin",
+      "layout": "auto"
+    },
+    "com.jinshangshang.box": {
+      "label": "金赏赏",
+      "archetype": "checkin",
+      "layout": "auto"
+    },
+    "com.myhome.jin": {
+      "label": "黄金到我家",
+      "archetype": "checkin",
+      "layout": "auto"
+    }
+  },
+  "default": {
+    "label": "未知农场游戏",
+    "archetype": "farming",
+    "layout": "auto"
+  }
+}

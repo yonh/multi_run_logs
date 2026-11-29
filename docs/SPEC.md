@@ -262,6 +262,12 @@ Mac 端用同一 Flutter 代码库编译出桌面应用查看与操作。
 
 `POST/GET /devices/{id}/meta` 保持 `screen_w`/`screen_h`/`accessibility`/`capture` 严格校验不变，同时透传并保存 Android 新版上报的可选字段：`active_package`（string）、`window_seq`（int）、`capabilities`（string[]，如 `["macro","ui_dump"]`）。
 
+### 快速代理与三层经验库（`tools/fast_agent`）
+
+客户端侧自动化引擎（`tools/fast_agent/cli.py`）基于 §6.6/§6.7 远控原语运行快慢双脑闭环：
+- **三层经验继承（`LayeredExperienceDB`）**：按 `pkg`（`<pkg>.experience.json`）→ `archetype_<genre>`（如 `archetype_farming.experience.json`）→ `shared_global`（`shared_global.experience.json`）逐级读取 Q-table、AIMD 延时与 256-bit `dhash_hex` + 中心去背景 `card_dhash_hex` 弹层反射；支持 `teach-popup --scope pkg|archetype|global`。
+- **多游戏轮转调度（`playlist.py` / `cli.py playlist`）**：按 `docs/game-skills/game_registry.json`（28 款 App 映射，含 11 款 `farming` 原型）与 `docs/game-skills/playlist_state.json` 冷却记录轮转执行 `FarmingArchetypeRunner`（`courtyard_4x2` / 皮肤自适应 `dynamic_bubbles`），`launch` 遇后台限制时自动 `key home` 回桌面重试一次。
+
 ## 7. 验收标准（DoD）
 
 - [ ] `docker compose -f server/docker-compose.yml up --build` 可启动，health 通过。

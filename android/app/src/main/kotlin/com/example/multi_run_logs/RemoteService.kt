@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -201,10 +202,11 @@ class RemoteService : Service() {
         val metrics = resources.displayMetrics
         val accessibility = RemoteAccessibilityService.isEnabled
         val capture = CaptureService.running
+        val overlay = Settings.canDrawOverlays(this)
         val activePackage = RemoteAccessibilityService.activePackage
         val windowSeq = RemoteAccessibilityService.windowChangeSeq.get()
         val signature =
-            "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture|${activePackage ?: ""}|$windowSeq"
+            "${metrics.widthPixels}x${metrics.heightPixels}|$accessibility|$capture|$overlay|${activePackage ?: ""}|$windowSeq"
         val now = System.currentTimeMillis()
         val stale = now - lastMetaReportAt > META_REFRESH_MS
         if (!force && !stale && signature == lastMetaSignature) return
@@ -215,6 +217,7 @@ class RemoteService : Service() {
             put("screen_h", metrics.heightPixels)
             put("accessibility", accessibility)
             put("capture", capture)
+            put("overlay", overlay)
             if (activePackage != null) put("active_package", activePackage)
             put("window_seq", windowSeq)
             put("capabilities", JSONArray(listOf("macro", "ui_dump")))
@@ -281,13 +284,14 @@ class RemoteService : Service() {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val startedAt = System.currentTimeMillis()
         try {
-            startActivity(intent)
+            // 优先借道无障碍服务 context 启动，绕过 Android 12+ 后台启动限制（BAL）。
+            (RemoteAccessibilityService.instance ?: this).startActivity(intent)
         } catch (e: Exception) {
             ack(device, cmdId, "failed", "launch_exception:${e.message?.take(80)}")
             return
         }
         // UsageStats 复查：~1s / 6s / 16s 命中 ACTIVITY_RESUMED 即 done。
-        for (delayMs in longArrayOf(1_000, 6_000, 16_000)) {
+        for ((idx, delayMs) in longArrayOf(1_000, 6_000, 16_000).withIndex()) {
             sleepQuiet(delayMs)
             if (stopped) return
             if (sawForeground(target, startedAt - 2_000)) {
@@ -295,6 +299,16 @@ class RemoteService : Service() {
                     evidence = """{"resumed_at_least_ms":${System.currentTimeMillis() - startedAt}}""")
                 if (type == "launch") writeRemoteMark(target)
                 return
+            }
+            // 若全屏游戏内首次拉起 1s 未生效，先回桌面清掉全屏占位再重试拉起一次。
+            if (idx == 0 && RemoteAccessibilityService.isEnabled) {
+                RemoteAccessibilityService.key("home")
+                sleepQuiet(350)
+                if (stopped) return
+                try {
+                    (RemoteAccessibilityService.instance ?: this).startActivity(intent)
+                } catch (_: Exception) {
+                }
             }
         }
         ack(device, cmdId, "failed", "no_foreground_event")

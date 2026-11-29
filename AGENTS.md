@@ -35,25 +35,35 @@ Agent 可以通过服务端 API 直接在被控手机上玩游戏，并可通过
 - frame JPEG 宽 720px（高 1506），读取图片在对话里显示约 504×1054
 - 换算：**device = 图中坐标 × (1080 / 图中宽)**，即 JPEG 坐标 ×1.5、对话图坐标 ×2.14
 
-## 快慢双脑加速闭环（`tools/fast_agent/cli.py`）
+## 快慢双脑加速闭环与三层经验继承（`tools/fast_agent/cli.py`）
 
-在保留手工远程操作的同时，对于已有视觉技能的游戏（如《悠悠时光》`com.knqly.yysg`），优先使用 `tools/fast_agent/cli.py` 执行经验驱动的快慢双脑闭环：
+在保留手工远程操作的同时，对于已有视觉技能或同品类换皮游戏（`docs/game-skills/game_registry.json` 覆盖全部 28 款 App，其中 11 款归类为 `farming` 原型），优先使用 `tools/fast_agent/cli.py` 执行经验驱动的快慢双脑闭环：
 
 1. **System-1 本地快速感知与安全防护**：
-   - `yysg_skill.py` 在 `<25ms`（实测 ~14–15ms）内完成场景分类与槽位识别。
-   - `ForbiddenZoneGuard` 在发包前零延迟校验目标坐标，触及广告/提现禁点区直接抛 `ForbiddenZoneViolation` 拦截，零网络请求。
+   - `yysg_skill.py`（`courtyard_4x2` 固定田格）与 `archetypes.py` `FarmingArchetypeRunner`（支持 `courtyard_4x2` 及皮肤自适应 `dynamic_bubbles` 动态气泡扫描，配合 `classify_scene_adaptive` 容忍不同底色/草地/池塘换皮）在 `<25ms` 内完成场景分类与可点位识别。
+   - `ForbiddenZoneGuard` 在发包前零延迟校验目标坐标（`make_yysg_guard()` 拦截庭院红线区；`make_yysg_modal_guard()` 仅在已验证非 `courtyard` 弹层/子页上放行安全 `X` 与左上 `<` 返回），触及禁止区直接抛 `ForbiddenZoneViolation` 拦截，零网络请求。
    - `DeviceController` 使用 HTTP keep-alive、`wait_for_settle` 动态稳定检测与序列中场切屏安全刹车（`cancel_pending`），支持在服务端/设备具备 `"macro"` 能力时以 `--macro` 批量下发。
-2. **经验蒸馏（`experience_db.py` → `docs/game-skills/<pkg>.experience.json`）**：
-   - **Q-table 剪枝**：依据 `ROI diff` 自动奖惩（有效变化 `+1.0`、无响应 `-0.4`、触发弹层/陷阱 `-1.5`），连续无效动作（如 `growing_timer`）自动剪枝跳过。
+2. **三层跨换皮经验继承架构（`LayeredExperienceDB`）**：
+   - **Tier 0 — 全局共享（`docs/game-skills/shared_global.experience.json`）**：跨游戏通用广告 SDK / 提现 / 退出确认 / 签到等弹层反射（如 `天降红包`、`年末回馈`、`可玩广告退出确认`）。
+   - **Tier 1 — 品类原型（`docs/game-skills/archetype_<genre>.experience.json`，如 `archetype_farming.experience.json`）**：同类经营换皮游戏共享的 Q-table（如 `plot::pest` 剪枝 `-1.5`）、AIMD 冷启动延迟与通用抽屉反射（如 `种植药材` `一键种植`、`动物药材` `一键养殖`、`药房`）。
+   - **Tier 2 — 单款游戏覆盖（`docs/game-skills/<pkg>.experience.json`）**：记录该款游戏的专属 Q 值、实机 AIMD `delay_ms` 与特例弹层。
+   - **去背景中心卡片匹配（`card_dhash_hex`）**：除全屏 256-bit `dhash_hex`（`max_hamming=24`）外，额外计算中心卡片区域 `[0.15w..0.85w, 0.22h..0.78h]` 的 `card_dhash_hex`（`max_card_hamming=22`、`max_card_rgb_l1=55.0`），确保相同弹窗在不同游戏背景上也能直接命中。
+3. **经验蒸馏与反哺**：
+   - **Q-table 剪枝与正向抽屉归因**：依据 `ROI diff` 与命中反射自动奖惩；打开已知生产性抽屉（非 `close_*` 反射）时直接归因为父动作有效（`+1.0`），而广告陷阱（如 `plot::pest`）触发 `-1.5` 并自动剪枝。
    - **AIMD 步间延迟自适应**：干净有效操作按 `×0.88` 向下收敛（默认 `650ms` 起步，下限 `140ms`），异常回退 `×1.35`。
-   - **256-bit 弹层 dHash 反射**：遇到已知非棋盘弹层直接按学到的安全关闭方式毫秒级处理。
-3. **Slow-Brain 按需介入与反哺**：
-   - 仅当 `cli.py run` 返回 `NEEDS_SLOW_BRAIN` 并落盘 `/tmp/fast_agent_unknown/<frame>.jpg` 时，由 LLM 看图识别。
-   - 确认为安全可关闭弹层后，调用 `cli.py teach-popup --image <path> --action <tap|back> [--x X --y Y] --label <name> --notes "<why_safe>"` 注入 System-1 反射记忆，后续同款弹层零 LLM 往返自动处理。
-4. **常用命令**：
-   - `inspect`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py inspect --image live --device <ID>`
-   - `run`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py run --device <ID> --max-cycles 4`
-   - `stats`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py stats --pkg com.knqly.yysg`
+   - **Slow-Brain 按需反哺**：仅当 `cli.py run` / `playlist` 返回 `NEEDS_SLOW_BRAIN` 并落盘 `/tmp/fast_agent_unknown/<frame>.jpg` 时由 LLM 看图，随后用 `--scope` 注入对应层级：
+     - `--scope global`：广告 SDK / 提现页 / 通用退出弹层
+     - `--scope archetype`：同品类农场通用抽屉（种菜/养殖/制药）
+     - `--scope pkg`：仅限当前游戏的特殊界面
+4. **多游戏收割种菜自动轮转（`cli.py playlist`）**：
+   - `playlist.py` 按 `清弹窗 → 收割 → 种菜/养殖 → 制作 → 进冷却秒切下一款` 自动轮转多款农场游戏（默认从 `/status` 读取被控端追踪列表，或 `--packages` 指定；冷却状态持久化在 `docs/game-skills/playlist_state.json`，默认冷却 `150s`）。
+   - **BAL 后台拉起兜底**：若 Android 后台拉起 `launch` 返回失败，`playlist` 自动发送 `key home` 回到桌面后重试一次 `launch`；若仍因系统限制失败，需在被控端 `multi_run_logs` 设置页授予 **悬浮窗权限（`SYSTEM_ALERT_WINDOW`）**。
+5. **常用命令**：
+   - `inspect`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py inspect --image live --device <ID> --pkg <PKG>`
+   - `run`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py run --device <ID> --pkg <PKG> --max-cycles 4`
+   - `teach-popup`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py teach-popup --image <path> --action <tap|back> [--x X --y Y] --label <name> --scope <pkg|archetype|global> --notes "<why_safe>"`
+   - `playlist`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py playlist --device <ID> --genre farming --max-cycles 4 --on-unknown skip`
+   - `stats`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py stats --pkg <PKG>`
 
 ## 省操作的关键：批量下发
 

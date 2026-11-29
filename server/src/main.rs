@@ -1632,10 +1632,11 @@ struct ExtraMeta {
     active_package: Option<String>,
     window_seq: Option<i64>,
     capabilities: Option<Vec<Value>>,
+    overlay: Option<bool>,
 }
 
 /// meta body 校验：分辨率必须是正整数；能力位允许缺省（按 false 处理）；
-/// 新版 Android 客户端附带的可选字段（active_package/window_seq/capabilities）做类型检查后保留。
+/// 新版 Android 客户端附带的可选字段（active_package/window_seq/capabilities/overlay）做类型检查后保留。
 fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool, ExtraMeta), String> {
     let mut errs: Vec<String> = Vec::new();
     let screen_w = meta_dim(body, "screen_w", &mut errs);
@@ -1669,6 +1670,14 @@ fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool, ExtraMeta), String>
             None
         }
     };
+    let overlay = match body.get("overlay") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(b)) => Some(*b),
+        Some(_) => {
+            errs.push("overlay must be a boolean".into());
+            None
+        }
+    };
 
     if errs.is_empty() {
         Ok((
@@ -1680,6 +1689,7 @@ fn parse_meta(body: &Value) -> Result<(i64, i64, bool, bool, ExtraMeta), String>
                 active_package,
                 window_seq,
                 capabilities,
+                overlay,
             },
         ))
     } else {
@@ -1706,6 +1716,9 @@ async fn post_meta(
     record.insert("screen_h".into(), json!(screen_h));
     record.insert("accessibility".into(), json!(accessibility));
     record.insert("capture".into(), json!(capture));
+    if let Some(overlay) = extra.overlay {
+        record.insert("overlay".into(), json!(overlay));
+    }
     if let Some(pkg) = extra.active_package {
         record.insert("active_package".into(), json!(pkg));
     }

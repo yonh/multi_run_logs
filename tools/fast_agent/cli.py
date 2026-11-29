@@ -1,4 +1,4 @@
-"""CLI entrypoint for fast_agent perception, execution, popup teaching, and stats."""
+"""CLI entrypoint for fast_agent perception, execution, popup teaching, playlist, and stats."""
 
 from __future__ import annotations
 
@@ -12,29 +12,48 @@ from PIL import Image
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from fast_agent.archetypes import FarmingArchetypeRunner
     from fast_agent.controller import DeviceController
-    from fast_agent.experience_db import ExperienceDB
+    from fast_agent.experience_db import LayeredExperienceDB
+    from fast_agent.game_registry import GameRegistry
+    from fast_agent.playlist import run_playlist
     from fast_agent.yysg_skill import (
         PACKAGE_NAME,
         analyze_frame,
         make_yysg_guard,
-        plan_fast_actions,
+        make_yysg_modal_guard,
         run_fast_episode,
     )
 else:
+    from .archetypes import FarmingArchetypeRunner
     from .controller import DeviceController
-    from .experience_db import ExperienceDB
+    from .experience_db import LayeredExperienceDB
+    from .game_registry import GameRegistry
+    from .playlist import run_playlist
     from .yysg_skill import (
         PACKAGE_NAME,
         analyze_frame,
         make_yysg_guard,
-        plan_fast_actions,
+        make_yysg_modal_guard,
         run_fast_episode,
     )
 
 
+def _make_db(args: argparse.Namespace) -> LayeredExperienceDB:
+    reg = GameRegistry()
+    entry = reg.resolve(args.pkg)
+    archetype = getattr(args, "archetype", None) or entry.archetype
+    return LayeredExperienceDB(
+        args.pkg,
+        archetype=archetype,
+        pkg_path=getattr(args, "db_path", None),
+    )
+
+
 def cmd_inspect(args: argparse.Namespace) -> int:
-    db = ExperienceDB(args.pkg, path=args.db_path)
+    reg = GameRegistry()
+    entry = reg.resolve(args.pkg)
+    db = _make_db(args)
     if args.image == "live":
         if not args.device:
             raise SystemExit("--device is required when --image live")
@@ -46,9 +65,11 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     else:
         img = Image.open(args.image).convert("RGB")
 
-    board = analyze_frame(img)
-    actions = plan_fast_actions(board, db)
+    runner = FarmingArchetypeRunner(args.pkg, db, layout=entry.layout)
+    board, actions, layout_used = runner.inspect_board(img)
     out = board.to_dict()
+    out["layout_used"] = layout_used
+    out["archetype"] = entry.archetype
     out["planned_actions"] = [
         {
             "slot_id": a.slot_id,
@@ -67,46 +88,60 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    db = ExperienceDB(args.pkg, path=args.db_path)
+    reg = GameRegistry()
+    entry = reg.resolve(args.pkg)
+    db = _make_db(args)
     with DeviceController(
         args.device, base_url=args.server, guard=make_yysg_guard()
     ) as ctrl:
-        result = run_fast_episode(
-            ctrl,
-            db,
-            max_cycles=args.max_cycles,
-            use_macro_if_supported=args.macro,
-        )
+        if entry.layout == "courtyard_4x2":
+            result = run_fast_episode(
+                ctrl,
+                db,
+                max_cycles=args.max_cycles,
+                use_macro_if_supported=args.macro,
+            )
+        else:
+            runner = FarmingArchetypeRunner(args.pkg, db, layout=entry.layout)
+            result = runner.run(
+                ctrl,
+                max_cycles=args.max_cycles,
+                use_macro_if_supported=args.macro,
+            )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") != "NEEDS_SLOW_BRAIN" else 2
 
 
 def cmd_teach_popup(args: argparse.Namespace) -> int:
-    guard = make_yysg_guard()
     img = Image.open(args.image).convert("RGB")
+    scene = analyze_frame(img).scene
+    guard = make_yysg_modal_guard() if scene != "courtyard" else make_yysg_guard()
     if args.action == "tap":
         if args.x is None or args.y is None:
             raise SystemExit("--x and --y are required when --action tap")
         guard.assert_tap_safe(args.x, args.y, frame_w=img.width, frame_h=img.height)
 
-    db = ExperienceDB(args.pkg, path=args.db_path)
-    reflex = db.register_popup_reflex(
+    db = _make_db(args)
+    reflex, target_db = db.register_popup_reflex(
         img,
         action_type=args.action,
         x=args.x,
         y=args.y,
         label=args.label,
         notes=args.notes or "",
+        scope=args.scope,
     )
-    db.save()
+    target_db.save()
     print(
         json.dumps(
             {
                 "status": "OK",
-                "db_path": str(db.path),
+                "scope": args.scope,
+                "db_path": str(target_db.path),
                 "reflex": {
                     "reflex_id": reflex.reflex_id,
                     "dhash_hex": reflex.dhash_hex,
+                    "card_dhash_hex": reflex.card_dhash_hex,
                     "center_rgb": reflex.center_rgb,
                     "action_type": reflex.action_type,
                     "x": reflex.x,
@@ -121,8 +156,28 @@ def cmd_teach_popup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_playlist(args: argparse.Namespace) -> int:
+    pkgs: Optional[list[str]] = None
+    if args.packages:
+        pkgs = [p.strip() for p in args.packages.split(",") if p.strip()]
+    result = run_playlist(
+        device_id=args.device,
+        base_url=args.server,
+        packages=pkgs,
+        genre=args.genre,
+        max_cycles_per_game=args.max_cycles,
+        load_timeout_s=args.load_timeout,
+        default_cooldown_s=args.cooldown,
+        on_unknown=args.on_unknown,
+        ignore_cooldown=args.ignore_cooldown,
+        allow_heuristic_reflex=args.allow_heuristic_reflex,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result.get("status") != "STOPPED_ON_UNKNOWN" else 2
+
+
 def cmd_stats(args: argparse.Namespace) -> int:
-    db = ExperienceDB(args.pkg, path=args.db_path)
+    db = _make_db(args)
     print(json.dumps(db.summary(), ensure_ascii=False, indent=2))
     return 0
 
@@ -139,6 +194,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ins.add_argument("--device", default=None, help="Device ID for live capture")
     p_ins.add_argument("--server", default="http://127.0.0.1:8080")
     p_ins.add_argument("--pkg", default=PACKAGE_NAME)
+    p_ins.add_argument("--archetype", default=None)
     p_ins.add_argument("--db-path", default=None)
     p_ins.set_defaults(func=cmd_inspect)
 
@@ -146,6 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--device", required=True, help="Device ID")
     p_run.add_argument("--server", default="http://127.0.0.1:8080")
     p_run.add_argument("--pkg", default=PACKAGE_NAME)
+    p_run.add_argument("--archetype", default=None)
     p_run.add_argument("--max-cycles", type=int, default=5)
     p_run.add_argument("--macro", action="store_true")
     p_run.add_argument("--db-path", default=None)
@@ -159,11 +216,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_teach.add_argument("--label", required=True)
     p_teach.add_argument("--notes", default="")
     p_teach.add_argument("--pkg", default=PACKAGE_NAME)
+    p_teach.add_argument("--archetype", default="farming")
+    p_teach.add_argument(
+        "--scope",
+        default="pkg",
+        choices=("pkg", "archetype", "global"),
+        help="Tier to save reflex into (pkg | archetype | global)",
+    )
     p_teach.add_argument("--db-path", default=None)
     p_teach.set_defaults(func=cmd_teach_popup)
 
+    p_play = sub.add_parser("playlist", help="Rotate across multiple farming games")
+    p_play.add_argument("--device", required=True, help="Device ID")
+    p_play.add_argument("--server", default="http://127.0.0.1:8080")
+    p_play.add_argument(
+        "--packages",
+        default=None,
+        help="Comma-separated package names (default: auto-discover from /status)",
+    )
+    p_play.add_argument("--genre", default=None, help="Filter by archetype, e.g. farming")
+    p_play.add_argument("--max-cycles", type=int, default=5)
+    p_play.add_argument("--load-timeout", type=float, default=12.0)
+    p_play.add_argument("--cooldown", type=int, default=150)
+    p_play.add_argument("--ignore-cooldown", action="store_true")
+    p_play.add_argument(
+        "--on-unknown", default="skip", choices=("skip", "stop")
+    )
+    p_play.add_argument("--allow-heuristic-reflex", action="store_true")
+    p_play.set_defaults(func=cmd_playlist)
+
     p_stats = sub.add_parser("stats", help="Print learned speedups & Q-table")
     p_stats.add_argument("--pkg", default=PACKAGE_NAME)
+    p_stats.add_argument("--archetype", default=None)
     p_stats.add_argument("--db-path", default=None)
     p_stats.set_defaults(func=cmd_stats)
 

@@ -1,5 +1,12 @@
-"""Experience-driven fast phone agent & skill engine for 《悠悠时光》."""
+"""Experience-driven fast phone agent & cross-reskin farming skill engine."""
 
+from .archetypes import (
+    DynamicBubble,
+    FarmingArchetypeRunner,
+    classify_scene_adaptive,
+    detect_generic_modal_action,
+    scan_dynamic_bubbles,
+)
 from .controller import (
     DeviceController,
     ForbiddenZone,
@@ -13,11 +20,16 @@ from .controller import (
 from .experience_db import (
     AIMDDelayState,
     ExperienceDB,
+    LayeredExperienceDB,
     PopupReflex,
     QEntry,
+    compute_card_dhash,
     compute_popup_signature,
+    compute_popup_signatures,
     hamming_distance_hex,
 )
+from .game_registry import GameEntry, GameRegistry
+from .playlist import PlaylistStateStore, run_playlist, wait_for_app_ready
 from .yysg_skill import (
     DEFAULT_FORBIDDEN_ZONES,
     PACKAGE_NAME,
@@ -36,14 +48,20 @@ __all__ = [
     "BoardState",
     "DEFAULT_FORBIDDEN_ZONES",
     "DeviceController",
+    "DynamicBubble",
     "ExperienceDB",
+    "FarmingArchetypeRunner",
     "ForbiddenZone",
     "ForbiddenZoneGuard",
     "ForbiddenZoneViolation",
     "FrameSnapshot",
+    "GameEntry",
+    "GameRegistry",
+    "LayeredExperienceDB",
     "PACKAGE_NAME",
     "PLOTS",
     "PlannedAction",
+    "PlaylistStateStore",
     "PlotState",
     "PopupReflex",
     "QEntry",
@@ -51,9 +69,16 @@ __all__ = [
     "SlotState",
     "TapResult",
     "analyze_frame",
+    "classify_scene_adaptive",
+    "compute_card_dhash",
     "compute_popup_signature",
+    "compute_popup_signatures",
     "compute_roi_diff",
+    "detect_generic_modal_action",
     "hamming_distance_hex",
     "plan_fast_actions",
     "run_fast_episode",
+    "run_playlist",
+    "scan_dynamic_bubbles",
+    "wait_for_app_ready",
 ]

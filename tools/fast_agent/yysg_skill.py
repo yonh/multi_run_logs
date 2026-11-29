@@ -17,7 +17,7 @@ from .controller import (
     FrameSnapshot,
     compute_roi_diff,
 )
-from .experience_db import ExperienceDB, PopupReflex
+from .experience_db import ExperienceDB, LayeredExperienceDB, PopupReflex
 
 PACKAGE_NAME = "com.knqly.yysg"
 REF_W = 720
@@ -55,6 +55,16 @@ ORDER_SUBMIT_COORD = (530, 245)
 
 def make_yysg_guard() -> ForbiddenZoneGuard:
     return ForbiddenZoneGuard(DEFAULT_FORBIDDEN_ZONES, ref_w=REF_W, ref_h=REF_H)
+
+
+def make_yysg_modal_guard() -> ForbiddenZoneGuard:
+    """Modal guard allows modal top-right X (e.g. 665,125 / 666,250) while blocking status-bar/speedup traps."""
+    modal_zones = (
+        ForbiddenZone("top_status_guard", 0, 0, 720, 95),
+        ForbiddenZone("cash_5000_ad", 615, 280, 720, 355),
+        ForbiddenZone("global_speedup_ad", 50, 1230, 215, 1315),
+    )
+    return ForbiddenZoneGuard(modal_zones, ref_w=REF_W, ref_h=REF_H)
 
 
 @dataclass
@@ -294,8 +304,11 @@ def analyze_frame(img: Image.Image) -> BoardState:
 
     fp_bubble = _slice_metrics(arr, 100, 1020, 215, 1135)
     fp_water = _slice_metrics(arr, 30, 1120, 280, 1190)
+    fp_pill = _slice_metrics(arr, 100, 1162, 215, 1196)
     if fp_bubble["wg"] >= 0.15:
         fp_state = "harvest_cash"
+    elif fp_pill["yp"] >= 0.04:
+        fp_state = "growing_timer"
     elif fp_bubble["w"] >= 0.20:
         fp_state = "restock_bubble"
     elif fp_water["cy"] >= 0.40:
@@ -309,12 +322,20 @@ def analyze_frame(img: Image.Image) -> BoardState:
         roi=(100, 1020, 215, 1150),
         visual_state=fp_state,
         confidence=0.9 if fp_state != "unknown" else 0.4,
-        metrics={"bubble_w": fp_bubble["w"], "bubble_wg": fp_bubble["wg"], "water_cy": fp_water["cy"]},
+        metrics={
+            "bubble_w": fp_bubble["w"],
+            "bubble_wg": fp_bubble["wg"],
+            "water_cy": fp_water["cy"],
+            "pill_yp": fp_pill["yp"],
+        },
     )
 
     lp_bubble = _slice_metrics(arr, 505, 1015, 625, 1125)
+    lp_pill = _slice_metrics(arr, 505, 1162, 625, 1196)
     if lp_bubble["wg"] >= 0.15:
         lp_state = "harvest_cash"
+    elif lp_pill["yp"] >= 0.04:
+        lp_state = "growing_timer"
     elif lp_bubble["w"] >= 0.12:
         lp_state = "restock_bubble"
     else:
@@ -326,7 +347,11 @@ def analyze_frame(img: Image.Image) -> BoardState:
         roi=(505, 1015, 625, 1135),
         visual_state=lp_state,
         confidence=0.88,
-        metrics={"bubble_w": lp_bubble["w"], "bubble_wg": lp_bubble["wg"]},
+        metrics={
+            "bubble_w": lp_bubble["w"],
+            "bubble_wg": lp_bubble["wg"],
+            "pill_yp": lp_pill["yp"],
+        },
     )
 
     nav2_badge = _slice_metrics(arr, 240, 1325, 330, 1365)
@@ -369,7 +394,7 @@ def analyze_frame(img: Image.Image) -> BoardState:
 
 def plan_fast_actions(
     board: BoardState,
-    db: ExperienceDB,
+    db: ExperienceDB | LayeredExperienceDB,
     include_empty_soil: bool = False,
 ) -> list[PlannedAction]:
     """Select prioritized safe courtyard actions, pruning low-Q states like growing_timer."""
@@ -390,7 +415,7 @@ def plan_fast_actions(
             continue
         if state == "empty_soil" and not include_empty_soil:
             continue
-        if db.should_prune("plot", state):
+        if state != "harvest_cash" and db.should_prune("plot", state):
             continue
         q_val = db.get_q_value("plot", state, default=0.5)
         candidates.append(
@@ -480,6 +505,13 @@ def plan_fast_actions(
     return candidates
 
 
+def _is_productive_drawer_reflex(reflex: Optional[PopupReflex]) -> bool:
+    """Return True when the matched screen is an intended in-game drawer rather than an ad/close trap."""
+    if reflex is None:
+        return False
+    return not reflex.label.startswith("close_")
+
+
 def _save_unknown_modal(frame: FrameSnapshot, pkg: str, unknown_dir: Path) -> Path:
     unknown_dir.mkdir(parents=True, exist_ok=True)
     out = unknown_dir / f"{pkg}_seq{frame.seq}_{int(time.time() * 1000)}.jpg"
@@ -491,20 +523,26 @@ def _execute_popup_reflex(
     controller: DeviceController,
     reflex: PopupReflex,
     frame: FrameSnapshot,
-    db: ExperienceDB,
+    db: ExperienceDB | LayeredExperienceDB,
 ) -> tuple[bool, FrameSnapshot]:
     delay_ms = db.get_delay_ms("popup_close")
     if reflex.action_type == "back":
         res = controller.execute_back(before_frame=frame, check_settle=True)
     else:
         assert reflex.x is not None and reflex.y is not None
-        res = controller.execute_tap(
-            reflex.x,
-            reflex.y,
-            before_frame=frame,
-            post_delay_ms=0,
-            check_settle=True,
-        )
+        prev_guard = controller.guard
+        try:
+            if analyze_frame(frame.image).scene != "courtyard":
+                controller.guard = make_yysg_modal_guard()
+            res = controller.execute_tap(
+                reflex.x,
+                reflex.y,
+                before_frame=frame,
+                post_delay_ms=0,
+                check_settle=True,
+            )
+        finally:
+            controller.guard = prev_guard
     db.record_timing("popup_close", res.effective)
     db.record_action_latency(res.total_ms)
     db.append_trajectory(
@@ -523,12 +561,14 @@ def _execute_popup_reflex(
         }
     )
     after = res.after_frame or controller.fetch_frame()
+    # Allow modal/subpage close transition to finish so next cycle never double-taps onto courtyard.
+    time.sleep(0.35)
     return res.effective, after
 
 
 def run_fast_episode(
     controller: DeviceController,
-    db: ExperienceDB,
+    db: ExperienceDB | LayeredExperienceDB,
     max_cycles: int = 5,
     unknown_dir: Path = DEFAULT_UNKNOWN_DIR,
     use_macro_if_supported: bool = False,
@@ -544,6 +584,17 @@ def run_fast_episode(
 
         if board.scene != "courtyard":
             reflex = db.match_popup_reflex(frame.image)
+            if reflex is None:
+                # Re-fetch once after 280ms in case modal fade-in was mid-transition.
+                time.sleep(0.28)
+                settled_frame = controller.fetch_frame()
+                settled_board = analyze_frame(settled_frame.image)
+                if settled_board.scene == "courtyard":
+                    continue
+                reflex = db.match_popup_reflex(settled_frame.image)
+                if reflex is not None:
+                    frame = settled_frame
+                    board = settled_board
             if reflex is None:
                 saved = _save_unknown_modal(frame, db.pkg, unknown_dir)
                 db.save()
@@ -592,18 +643,49 @@ def run_fast_episode(
         )
 
         interrupted_popup = seq_res.stopped_reason.startswith("scene_changed")
+        inter_frame = seq_res.interrupted_frame if interrupted_popup else None
+        inter_board: Optional[BoardState] = None
+        matched_reflex: Optional[PopupReflex] = None
+        if interrupted_popup and inter_frame is not None:
+            inter_board = analyze_frame(inter_frame.image)
+            matched_reflex = db.match_popup_reflex(inter_frame.image)
+            if matched_reflex is None:
+                time.sleep(0.28)
+                settled_frame = controller.fetch_frame()
+                settled_board = analyze_frame(settled_frame.image)
+                if settled_board.scene == "courtyard":
+                    interrupted_popup = False
+                    inter_frame = None
+                else:
+                    inter_frame = settled_frame
+                    inter_board = settled_board
+                    matched_reflex = db.match_popup_reflex(settled_frame.image)
+
+        productive_drawer = _is_productive_drawer_reflex(matched_reflex)
+
         for idx, res in enumerate(seq_res.results):
             act = actions[idx]
             is_last_popup = interrupted_popup and (idx == len(seq_res.results) - 1)
+            step_effective = res.effective
+            step_roi_diff = res.roi_diff
+            if is_last_popup and productive_drawer:
+                step_effective = True
+                step_roi_diff = max(step_roi_diff, db.NOOP_DIFF_THRESHOLD)
+                penalize_popup = False
+            elif is_last_popup and act.visual_state == "harvest_cash" and res.effective:
+                penalize_popup = False
+            else:
+                penalize_popup = is_last_popup
+
             q_entry, reward = db.update_q(
                 act.slot_type,
                 act.visual_state,
-                effective=res.effective,
-                roi_diff=res.roi_diff,
-                popup=is_last_popup,
+                effective=step_effective,
+                roi_diff=step_roi_diff,
+                popup=penalize_popup,
             )
             new_delay = db.record_timing(
-                act.category, clean_effective=(res.effective and not is_last_popup)
+                act.category, clean_effective=(step_effective and not penalize_popup)
             )
             db.record_action_latency(res.total_ms)
             step_entry = {
@@ -612,8 +694,8 @@ def run_fast_episode(
                 "visual_state": act.visual_state,
                 "ack_ms": round(res.ack_ms, 2),
                 "total_ms": round(res.total_ms, 2),
-                "roi_diff": round(res.roi_diff, 4),
-                "effective": res.effective,
+                "roi_diff": round(step_roi_diff, 4),
+                "effective": step_effective,
                 "reward": reward,
                 "q_value": q_entry.q_value,
                 "next_delay_ms": new_delay,
@@ -621,11 +703,9 @@ def run_fast_episode(
             steps_log.append(step_entry)
             db.append_trajectory(step_entry)
 
-        if interrupted_popup and seq_res.interrupted_frame is not None:
-            inter_frame = seq_res.interrupted_frame
-            inter_board = analyze_frame(inter_frame.image)
-            reflex = db.match_popup_reflex(inter_frame.image)
-            if reflex is None:
+        if interrupted_popup and inter_frame is not None:
+            if matched_reflex is None:
+                assert inter_board is not None
                 saved = _save_unknown_modal(inter_frame, db.pkg, unknown_dir)
                 db.save()
                 return {
@@ -639,12 +719,12 @@ def run_fast_episode(
                     "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
                 }
             reflex_hits += 1
-            eff, _ = _execute_popup_reflex(controller, reflex, inter_frame, db)
+            eff, _ = _execute_popup_reflex(controller, matched_reflex, inter_frame, db)
             steps_log.append(
                 {
                     "cycle": cycle,
                     "kind": "popup_reflex",
-                    "label": reflex.label,
+                    "label": matched_reflex.label,
                     "effective": eff,
                 }
             )

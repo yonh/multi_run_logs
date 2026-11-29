@@ -1,0 +1,141 @@
+{
+  "pkg": "shared_global",
+  "updated_at": 1795951138.3348532,
+  "q_table": {},
+  "timings": {
+    "plot_tap": {
+      "category": "plot_tap",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    },
+    "popup_close": {
+      "category": "popup_close",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    },
+    "nav_switch": {
+      "category": "nav_switch",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    }
+  },
+  "popup_reflexes": [
+    {
+      "reflex_id": "4e6cdbf563",
+      "dhash_hex": "05fa0b7433f84f702b671cc6b38c6709de03fc387824f108611ad326a6cdbb81",
+      "center_rgb": [
+        220.7,
+        155.2,
+        111.87
+      ],
+      "action_type": "tap",
+      "x": 621,
+      "y": 445,
+      "label": "close_sky_redpacket_ad",
+      "notes": "White X close button on 天降红包 video ad trap; avoids 开心收下",
+      "hits": 0,
+      "created_at": 1795949923.2455099,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "0069434635",
+      "dhash_hex": "39826a1c107827b0cc6b9d573aae755cea99d537aa6774cee1b2c333a6cd238d",
+      "center_rgb": [
+        170.72,
+        187.72,
+        152.66
+      ],
+      "action_type": "tap",
+      "x": 669,
+      "y": 357,
+      "label": "close_yearend_checkin_modal",
+      "notes": "Safe X close on 年末回馈 (每日观看20个广告可领) modal",
+      "hits": 0,
+      "created_at": 1795949990.7238069,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "dfa78eaa56",
+      "dhash_hex": "727ea6ec7c59b4f7486eda5b80b6011e06bc05834ad8558028125a84bd0d8302",
+      "center_rgb": [
+        209.64,
+        223.28,
+        201.55
+      ],
+      "action_type": "tap",
+      "x": 62,
+      "y": 102,
+      "label": "close_cash_withdrawal_subpage",
+      "notes": "Top-left < back arrow on 现金提现 subpage",
+      "hits": 0,
+      "created_at": 1795950089.519209,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "38ea9ca497",
+      "dhash_hex": "60e6f28dc519d033a46ea25988b3316a76c0c5838bf0176c2618df50b0612264",
+      "center_rgb": [
+        220.8,
+        225.16,
+        202.77
+      ],
+      "action_type": "tap",
+      "x": 62,
+      "y": 102,
+      "label": "close_redpacket_withdrawal_subpage",
+      "notes": "Top-left < back arrow on 红包提现 subpage",
+      "hits": 0,
+      "created_at": 1795950137.3441,
+      "card_dhash_hex": ""
+    },
+    {
+      "reflex_id": "12af031d41",
+      "dhash_hex": "4982d315a209c411c8a23c44df8d233b4e738cc918b9fe139470a82138134298",
+      "center_rgb": [
+        196.21,
+        159.05,
+        150.17
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1025,
+      "label": "close_playable_ad_exit_confirm",
+      "notes": "坚持退出 on 温馨提示: 确定要退出吗？ modal",
+      "hits": 0,
+      "created_at": 1795951136.873418,
+      "card_dhash_hex": "78807d0d878b0b847597c01e9079a9d383a2c30586f845f0897782ee418006d9"
+    },
+    {
+      "reflex_id": "df94961ab2",
+      "dhash_hex": "7ee07ee07fc07ff1a4e349ca318a0f160e241cc7988370cae416c06b886de483",
+      "center_rgb": [
+        217.4,
+        219.56,
+        218.93
+      ],
+      "action_type": "tap",
+      "x": 644,
+      "y": 1448,
+      "label": "close_15s_fast_reward_ad_modal",
+      "notes": "Bottom-right X on 15秒更快拿奖 ad modal",
+      "hits": 0,
+      "created_at": 1795951138.3348072,
+      "card_dhash_hex": "39ff6c53daa7a5486e56189804f703ec0310430d861b8c0003428696092c186f"
+    }
+  ],
+  "stats": {
+    "baseline_action_ms": 3000.0,
+    "total_steps": 0,
+    "total_step_ms": 0.0,
+    "avg_action_ms": 830.0
+  }
+}
