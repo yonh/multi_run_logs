@@ -21,7 +21,8 @@ class RemoteViewerPage extends ConsumerStatefulWidget {
   ConsumerState<RemoteViewerPage> createState() => _RemoteViewerPageState();
 }
 
-class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
+class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage>
+    with SingleTickerProviderStateMixin {
   List<RemoteDevice>? _devices; // null = 加载中
   String? _devicesError;
   String? _selectedId;
@@ -38,6 +39,29 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
 
   /// 拖拽起点（画面内本地坐标）。
   Offset? _panStart;
+
+  // ---------- 触摸反馈动效（tap 涟漪 / swipe 跟随点 / 滚轮方向箭头） ----------
+
+  final List<_TouchFx> _fx = [];
+  late final AnimationController _fxCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  )..addListener(_tickFx);
+
+  void _tickFx() {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final before = _fx.length;
+    _fx.removeWhere((f) => now - f.bornAt > f.lifeMs);
+    if (_fx.isEmpty) {
+      _fxCtrl.stop();
+    }
+    if (_fx.length != before || _fx.isNotEmpty) setState(() {});
+  }
+
+  void _spawnFx(_TouchFx f) {
+    setState(() => _fx.add(f));
+    if (!_fxCtrl.isAnimating) _fxCtrl.repeat();
+  }
 
   static const _frameInterval = Duration(milliseconds: 250); // ~4fps
   static const _metaInterval = Duration(seconds: 5);
@@ -58,6 +82,7 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
     _frameTimer?.cancel();
     _metaTimer?.cancel();
     _ackTimer?.cancel();
+    _fxCtrl.dispose();
     super.dispose();
   }
 
@@ -187,6 +212,7 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
 
   void _onTapUp(TapUpDetails d, Size viewSize) {
     final p = _toDevice(d.localPosition, viewSize);
+    _spawnFx(_TouchFx.tap(d.localPosition));
     if (p == null) return;
     _send(() => _api.postTap(_selectedId!, p.x, p.y));
   }
@@ -248,6 +274,11 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
         : c - Offset(dir * halfW, 0);
     final a = _toDevice(from, viewSize);
     final b = _toDevice(to, viewSize);
+    // 动效方向 = 手指移动方向：dir=+1 垂直为上滑、水平为左滑。
+    final wheelDir = vertical
+        ? (dir > 0 ? _TouchFx.dirUp : _TouchFx.dirDown)
+        : (dir > 0 ? _TouchFx.dirLeft : _TouchFx.dirRight);
+    _spawnFx(_TouchFx.wheel(c, wheelDir));
     if (a == null || b == null) return;
     _send(() => _api.postSwipe(
         _selectedId!, a.x, a.y, b.x, b.y,
@@ -262,15 +293,17 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
     if (start == null) return;
     if (!isSwipeDisplacement(accum.dx, accum.dy)) {
       // 位移不足视为点击。
+      _spawnFx(_TouchFx.tap(start));
       final p = _toDevice(start, viewSize);
       if (p != null) _send(() => _api.postTap(_selectedId!, p.x, p.y));
       return;
     }
-    final from = _toDevice(start, viewSize);
-    final to = _toDevice(start + accum, viewSize);
-    if (from == null || to == null) return;
     final elapsed =
         DateTime.now().difference(_panStartTime).inMilliseconds.clamp(80, 2000);
+    final from = _toDevice(start, viewSize);
+    final to = _toDevice(start + accum, viewSize);
+    _spawnFx(_TouchFx.swipe(start, start + accum, elapsedMs: elapsed));
+    if (from == null || to == null) return;
     _send(() => _api.postSwipe(_selectedId!, from.x, from.y, to.x, to.y,
         durationMs: elapsed));
   }
@@ -407,6 +440,10 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
               )
             else
               _buildNoFramePlaceholder(),
+            CustomPaint(
+              painter: _TouchFxPainter(_fx),
+              size: Size.infinite,
+            ),
             Listener(
               behavior: HitTestBehavior.translucent,
               onPointerSignal: (e) => _onWheel(e, viewSize),
@@ -496,4 +533,161 @@ class _RemoteViewerPageState extends ConsumerState<RemoteViewerPage> {
       ]),
     );
   }
+}
+
+// ---------- 触摸反馈动效 ----------
+
+/// 一条触摸反馈：tap=涟漪扩散，swipe=触点沿轨迹滑动，wheel=方向箭头。
+/// 坐标均为画面本地坐标（与 viewSize 同空间）。
+class _TouchFx {
+  static const kindTap = 0;
+  static const kindSwipe = 1;
+  static const kindWheel = 2;
+
+  static const dirUp = 1;
+  static const dirDown = 2;
+  static const dirLeft = 3;
+  static const dirRight = 4;
+
+  final int kind;
+  final Offset at;
+  final Offset? end;
+  final int wheelDir;
+  final int bornAt;
+  final int lifeMs;
+  final int elapsedMs;
+
+  _TouchFx._(this.kind, this.at, this.end, this.wheelDir, this.lifeMs,
+      this.elapsedMs)
+      : bornAt = DateTime.now().millisecondsSinceEpoch;
+
+  factory _TouchFx.tap(Offset at) =>
+      _TouchFx._(kindTap, at, null, 0, 550, 0);
+
+  factory _TouchFx.swipe(Offset at, Offset end, {required int elapsedMs}) =>
+      _TouchFx._(kindSwipe, at, end, 0,
+          (elapsedMs + 350).clamp(400, 1500), elapsedMs);
+
+  factory _TouchFx.wheel(Offset at, int dir) =>
+      _TouchFx._(kindWheel, at, null, dir, 480, 0);
+}
+
+class _TouchFxPainter extends CustomPainter {
+  _TouchFxPainter(this.items);
+
+  final List<_TouchFx> items;
+
+  static const _color = Color(0xFF42A5F5);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final f in items) {
+      final t = ((now - f.bornAt) / f.lifeMs).clamp(0.0, 1.0);
+      switch (f.kind) {
+        case _TouchFx.kindTap:
+          _paintTap(canvas, f.at, t);
+        case _TouchFx.kindSwipe:
+          _paintSwipe(canvas, f, t);
+        case _TouchFx.kindWheel:
+          _paintWheel(canvas, f.at, f.wheelDir, t);
+      }
+    }
+  }
+
+  /// 点击：中心圆点 + 扩散描边环，整体淡出。
+  void _paintTap(Canvas canvas, Offset at, double t) {
+    final fade = 1 - t;
+    canvas.drawCircle(
+      at,
+      9 * (1 - t * 0.4),
+      Paint()
+        ..color = _color.withValues(alpha: 0.75 * fade)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      at,
+      10 + 30 * t,
+      Paint()
+        ..color = _color.withValues(alpha: 0.5 * fade)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5,
+    );
+  }
+
+  /// 滑动：触点沿 at→end 轨迹移动（前 elapsedMs 匀速，之后停在终点淡出），
+  /// 轨迹留一条渐隐细线便于看清方向。
+  void _paintSwipe(Canvas canvas, _TouchFx f, double t) {
+    final end = f.end!;
+    final moveMs = f.elapsedMs.clamp(1, f.lifeMs - 1);
+    final p = ((DateTime.now().millisecondsSinceEpoch - f.bornAt) / moveMs)
+        .clamp(0.0, 1.0);
+    final cur = Offset.lerp(f.at, end, _easeOut(p))!;
+    final fade = t < 0.75 ? 1.0 : (1 - t) / 0.25;
+
+    final trail = Paint()
+      ..color = _color.withValues(alpha: 0.25 * fade)
+      ..strokeWidth = 3
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(f.at, cur, trail);
+
+    canvas.drawCircle(
+      cur,
+      11,
+      Paint()
+        ..color = _color.withValues(alpha: 0.7 * fade)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawCircle(
+      cur,
+      11,
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.8 * fade)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  /// 滚轮：中心双箭头指示手指滑动方向，透明度脉冲两次后淡出。
+  void _paintWheel(Canvas canvas, Offset at, int dir, double t) {
+    final fade = t < 0.6 ? 1.0 : (1 - t) / 0.4;
+    final pulse = 0.6 + 0.4 * (1 - (t * 2) % 1);
+    final alpha = fade * pulse;
+    final paint = Paint()
+      ..color = _color.withValues(alpha: 0.9 * alpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+
+    const s = 16.0; // 半臂长
+    final path = Path();
+    switch (dir) {
+      case _TouchFx.dirUp:
+        path
+          ..moveTo(at.dx - s, at.dy + s * 0.4)
+          ..lineTo(at.dx, at.dy - s)
+          ..lineTo(at.dx + s, at.dy + s * 0.4);
+      case _TouchFx.dirDown:
+        path
+          ..moveTo(at.dx - s, at.dy - s * 0.4)
+          ..lineTo(at.dx, at.dy + s)
+          ..lineTo(at.dx + s, at.dy - s * 0.4);
+      case _TouchFx.dirLeft:
+        path
+          ..moveTo(at.dx + s * 0.4, at.dy - s)
+          ..lineTo(at.dx - s, at.dy)
+          ..lineTo(at.dx + s * 0.4, at.dy + s);
+      case _TouchFx.dirRight:
+        path
+          ..moveTo(at.dx - s * 0.4, at.dy - s)
+          ..lineTo(at.dx + s, at.dy)
+          ..lineTo(at.dx - s * 0.4, at.dy + s);
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  double _easeOut(double t) => 1 - (1 - t) * (1 - t);
+
+  @override
+  bool shouldRepaint(_TouchFxPainter old) => true;
 }

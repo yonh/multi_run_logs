@@ -46,3 +46,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Headless browser profiles from prototype quality tests
+docs/prototypes/checkin-home-v4-2026-10-06/quality-test/v4-forward/chrome/
+docs/prototypes/checkin-home-v4-2026-10-06/quality-test/v4-forward/chrome2/
