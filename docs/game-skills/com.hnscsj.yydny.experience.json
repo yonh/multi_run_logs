@@ -1,6 +1,6 @@
 {
   "pkg": "com.hnscsj.yydny",
-  "updated_at": 1795954556.4560199,
+  "updated_at": 1795956378.50064,
   "q_table": {
     "plot::harvest_cash": {
       "slot_type": "plot",
@@ -12,24 +12,46 @@
       "trap_count": 0,
       "q_value": 1.0,
       "ema_diff": 0.05349
+    },
+    "plot::empty_seed": {
+      "slot_type": "plot",
+      "visual_state": "empty_seed",
+      "attempts": 8,
+      "effective_count": 3,
+      "noop_count": 3,
+      "popup_count": 2,
+      "trap_count": 0,
+      "q_value": -0.5005,
+      "ema_diff": 0.01703
+    },
+    "fish_pond::restock_bubble": {
+      "slot_type": "fish_pond",
+      "visual_state": "restock_bubble",
+      "attempts": 1,
+      "effective_count": 0,
+      "noop_count": 0,
+      "popup_count": 1,
+      "trap_count": 0,
+      "q_value": -1.5,
+      "ema_diff": 0.004
     }
   },
   "timings": {
     "plot_tap": {
       "category": "plot_tap",
-      "delay_ms": 388,
+      "delay_ms": 1591,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 4,
-      "backoffs": 0
+      "successes": 7,
+      "backoffs": 6
     },
     "popup_close": {
       "category": "popup_close",
-      "delay_ms": 1183,
+      "delay_ms": 2000,
       "min_ms": 140,
       "max_ms": 2000,
       "successes": 0,
-      "backoffs": 2
+      "backoffs": 7
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -43,8 +65,8 @@
   "popup_reflexes": [],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 6,
-    "total_step_ms": 1843.52,
-    "avg_action_ms": 307.25
+    "total_steps": 20,
+    "total_step_ms": 6077.15,
+    "avg_action_ms": 303.86
   }
 }

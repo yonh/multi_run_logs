@@ -1,6 +1,6 @@
 {
   "pkg": "shared_global",
-  "updated_at": 1795954940.332017,
+  "updated_at": 1795956021.580889,
   "q_table": {},
   "timings": {
     "plot_tap": {
@@ -181,6 +181,23 @@
       "hits": 0,
       "created_at": 1795954940.331989,
       "card_dhash_hex": "38e271ccf0bba3cd9b1b31a8a65510cc6190430be615cc0003a4c549db04166e"
+    },
+    {
+      "reflex_id": "c77939b36c",
+      "dhash_hex": "19ce3b1c27304e60c9e3c1c18387872f0e319c7838327015e2405010b0a53000",
+      "center_rgb": [
+        221.3,
+        204.49,
+        200.8
+      ],
+      "action_type": "tap",
+      "x": 358,
+      "y": 1025,
+      "label": "close_ad_cruel_leave",
+      "notes": "Tap 残忍离开 on 确认要放弃本次加速机会吗 ad confirm modal",
+      "hits": 0,
+      "created_at": 1795956021.5808342,
+      "card_dhash_hex": "38e271cec33db800e001c027805dc8ac01e0c3c38368004003a4c549d308061e"
     }
   ],
   "stats": {

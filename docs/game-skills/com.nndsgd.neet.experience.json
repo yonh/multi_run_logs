@@ -1,0 +1,50 @@
+{
+  "pkg": "com.nndsgd.neet",
+  "updated_at": 1795956613.029227,
+  "q_table": {
+    "plot::harvest_cash": {
+      "slot_type": "plot",
+      "visual_state": "harvest_cash",
+      "attempts": 2,
+      "effective_count": 2,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.16064
+    }
+  },
+  "timings": {
+    "plot_tap": {
+      "category": "plot_tap",
+      "delay_ms": 503,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 2,
+      "backoffs": 0
+    },
+    "popup_close": {
+      "category": "popup_close",
+      "delay_ms": 877,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 1
+    },
+    "nav_switch": {
+      "category": "nav_switch",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    }
+  },
+  "popup_reflexes": [],
+  "stats": {
+    "baseline_action_ms": 3000.0,
+    "total_steps": 3,
+    "total_step_ms": 1077.8,
+    "avg_action_ms": 359.27
+  }
+}

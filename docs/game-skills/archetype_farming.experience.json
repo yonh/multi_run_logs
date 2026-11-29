@@ -1,6 +1,6 @@
 {
   "pkg": "archetype_farming",
-  "updated_at": 1795954897.624445,
+  "updated_at": 1795956590.510658,
   "q_table": {
     "plot::pest": {
       "slot_type": "plot",
@@ -282,6 +282,40 @@
       "hits": 0,
       "created_at": 1795954897.624426,
       "card_dhash_hex": "b980fd01ebc6ef811f089e3c3878a2ead9d5b33a01f0980d81933180e33971b1"
+    },
+    {
+      "reflex_id": "8ef85eb0c3",
+      "dhash_hex": "c2c2a36454b97536552f9e563cb13126264cccd9999933c46680c909b031109f",
+      "center_rgb": [
+        199.47,
+        188.35,
+        153.95
+      ],
+      "action_type": "tap",
+      "x": 358,
+      "y": 1173,
+      "label": "restock_fish_yydny",
+      "notes": "Safe green 一键养殖 button inside 养殖小鱼 drawer; no video icon",
+      "hits": 0,
+      "created_at": 1795956358.539755,
+      "card_dhash_hex": "3bd81669f4b7c36e0ec4d6b18e431cca590c631ce639ccb09f043a58700084ca"
+    },
+    {
+      "reflex_id": "ebb5b64f32",
+      "dhash_hex": "1e92508c357a64d2c163c0c5838b87060e684ccb99e632e0688ad332e64d9639",
+      "center_rgb": [
+        214.11,
+        208.07,
+        162.35
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 993,
+      "label": "claim_order_reward_neet",
+      "notes": "Safe green 开心收下 button on 订单完成 reward modal (no video icon)",
+      "hits": 0,
+      "created_at": 1795956590.510612,
+      "card_dhash_hex": "926cf2456b0ad401e81390138007440e00d00392c7258f4807e0074006134ecf"
     }
   ],
   "stats": {

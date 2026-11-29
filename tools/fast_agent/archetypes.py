@@ -89,7 +89,11 @@ def classify_scene_adaptive(img: Image.Image) -> tuple[str, float, dict[str, Any
     return scene, conf, diag
 
 
-def scan_dynamic_bubbles(img_or_arr: Image.Image | np.ndarray) -> list[DynamicBubble]:
+def scan_dynamic_bubbles(
+    img_or_arr: Image.Image | np.ndarray,
+    include_fruit_baskets: bool = False,
+    include_cream_bubbles: bool = False,
+) -> list[DynamicBubble]:
     """Coarse 24x24 grid scan over (50..670, 460..1180) to find harvest & seed bubbles."""
     if isinstance(img_or_arr, np.ndarray):
         arr = img_or_arr
@@ -103,7 +107,11 @@ def scan_dynamic_bubbles(img_or_arr: Image.Image | np.ndarray) -> list[DynamicBu
     g = arr[:, :, 1]
     b = arr[:, :, 2]
 
-    w_mask = (r > 230) & (g > 230) & (b > 230)
+    w_mask = (
+        (r > 205) & (g > 195) & (b > 170)
+        if include_cream_bubbles
+        else (r > 230) & (g > 230) & (b > 230)
+    )
     wg_mask = (g > 165) & (g - r > 55) & (g - b > 35)
     yp_mask = (r > 220) & (g > 205) & (b < 150) & (r - b > 80)
     og_mask = (g > 110) & (g - r > 12) & (g - b > 25)
@@ -129,7 +137,13 @@ def scan_dynamic_bubbles(img_or_arr: Image.Image | np.ndarray) -> list[DynamicBu
                 cash_cells.append((wg_frac + w_frac, cx, cy))
                 continue
 
-            if w_frac >= 0.32 and wg_frac < 0.14:
+            if include_fruit_baskets and 840 <= cy <= 1140:
+                ro_frac = float(ro_mask[y1:y2, x1:x2].mean())
+                if ro_frac >= 0.12 and w_frac >= 0.01:
+                    cash_cells.append((ro_frac + w_frac, cx, cy))
+                    continue
+
+            if cy >= 560 and w_frac >= 0.32 and wg_frac < 0.14:
                 og_frac = float(og_mask[y1:y2, x1:x2].mean())
                 ro_frac = float(ro_mask[y1:y2, x1:x2].mean())
                 if og_frac >= 0.12 or ro_frac >= 0.08:
@@ -313,7 +327,11 @@ class FarmingArchetypeRunner:
         if not use_dynamic:
             return board, fixed_actions, "courtyard_4x2"
 
-        bubbles = scan_dynamic_bubbles(img)
+        bubbles = scan_dynamic_bubbles(
+            img,
+            include_fruit_baskets=(self.pkg == "com.nndsgd.neet"),
+            include_cream_bubbles=(self.pkg == "com.hnscsj.yydny"),
+        )
         dyn_actions: list[PlannedAction] = []
         prio = {"harvest_cash": 100, "empty_seed": 80, "restock_bubble": 60}
         for b in bubbles:

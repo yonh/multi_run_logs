@@ -1,6 +1,6 @@
 {
   "pkg": "com.ys.tlhsj",
-  "updated_at": 1795954912.384759,
+  "updated_at": 1795956044.847117,
   "q_table": {
     "plot::harvest_cash": {
       "slot_type": "plot",
@@ -36,11 +36,11 @@
     },
     "popup_close": {
       "category": "popup_close",
-      "delay_ms": 877,
+      "delay_ms": 2000,
       "min_ms": 140,
       "max_ms": 2000,
       "successes": 0,
-      "backoffs": 1
+      "backoffs": 8
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -54,8 +54,8 @@
   "popup_reflexes": [],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 9,
-    "total_step_ms": 2682.16,
-    "avg_action_ms": 298.02
+    "total_steps": 16,
+    "total_step_ms": 5006.75,
+    "avg_action_ms": 312.92
   }
 }
