@@ -1,6 +1,6 @@
 {
   "pkg": "archetype_farming",
-  "updated_at": 1795951452.391916,
+  "updated_at": 1795954897.624445,
   "q_table": {
     "plot::pest": {
       "slot_type": "plot",
@@ -182,23 +182,6 @@
       "card_dhash_hex": ""
     },
     {
-      "reflex_id": "20a1ea11f5",
-      "dhash_hex": "043e3c3d4869819395e758ceb19a831ece718cec98f170feebcf55aab875b893",
-      "center_rgb": [
-        187.31,
-        165.98,
-        145.36
-      ],
-      "action_type": "tap",
-      "x": 597,
-      "y": 447,
-      "label": "close_super_harvest_ad_modal",
-      "notes": "Safe X close on 超级丰收 (可翻12倍 翻倍收获) video ad modal",
-      "hits": 0,
-      "created_at": 1795951399.4605088,
-      "card_dhash_hex": "e087e21ccd9df717661fe83ae21a5074a5c55b8aa7784761870f03fdbb1d181d"
-    },
-    {
       "reflex_id": "a7d48aba9e",
       "dhash_hex": "2102027484d919b237613cc9d9922b1cce719ce2598433166600c222a4cd028d",
       "center_rgb": [
@@ -214,6 +197,91 @@
       "hits": 0,
       "created_at": 1795951452.391881,
       "card_dhash_hex": "832d067a8d90c24cf199072e1a1c3038e0e1c7c3178620081814306c60900a6c"
+    },
+    {
+      "reflex_id": "1122e400b3",
+      "dhash_hex": "0c9a3c7549c981d199e758ceb19a831ece718cec987170fbebced5aab875b893",
+      "center_rgb": [
+        187.49,
+        165.81,
+        145.48
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1029,
+      "label": "close_super_harvest_ad_modal",
+      "notes": "Tap 放弃翻倍 at (360, 1029) on 超级丰收 modal when X is unresponsive",
+      "hits": 0,
+      "created_at": 1795954086.156828,
+      "card_dhash_hex": "e106e11fc79df71f661fe83ae21a5074a5c55b8aa7384b61a70a43f1bb3a381d"
+    },
+    {
+      "reflex_id": "704a60d569",
+      "dhash_hex": "c2c2a36556c825f0f8e1a4c0cd91396272c4ed09fa17d0ce6199c900b03138db",
+      "center_rgb": [
+        134.72,
+        119.4,
+        82.43
+      ],
+      "action_type": "tap",
+      "x": 644,
+      "y": 257,
+      "label": "close_offline_earnings_modal",
+      "notes": "Safe X close on 离线收益 modal; avoids ▶ 开心收下",
+      "hits": 0,
+      "created_at": 1795954460.070121,
+      "card_dhash_hex": "0a5e9d8cecc9ccd17198e3718e430e86390c7818f803f070e31fee1e9078ce07"
+    },
+    {
+      "reflex_id": "66d3a0d0ea",
+      "dhash_hex": "c2c2a76c54b9f873f067c0de18bc611986704cc999e633cc6791c901b03110df",
+      "center_rgb": [
+        219.5,
+        196.92,
+        143.96
+      ],
+      "action_type": "tap",
+      "x": 649,
+      "y": 240,
+      "label": "close_pest_disease_modal",
+      "notes": "Safe X close on 患病/除虫奖励 modal (avoids ▶ 立即除虫)",
+      "hits": 0,
+      "created_at": 1795954542.4757838,
+      "card_dhash_hex": "ff01fe83fc06f00d27105c0c1838b07100803b9167320f801f1a3c243860982b"
+    },
+    {
+      "reflex_id": "a9504c7f93",
+      "dhash_hex": "1d3e3c7d3aeab074626cc6dd8cb3192632cc4598cb391762262ccd69aa550376",
+      "center_rgb": [
+        205.88,
+        196.38,
+        176.58
+      ],
+      "action_type": "tap",
+      "x": 357,
+      "y": 1275,
+      "label": "plant_all_tlhsj",
+      "notes": "Safe red-orange 一键种植 button in 种植 drawer; no video icon",
+      "hits": 0,
+      "created_at": 1795954838.706306,
+      "card_dhash_hex": "47001e22386030cce1db43a286470c8f191c27386678e8f18d92738670d849d0"
+    },
+    {
+      "reflex_id": "f04d8a7936",
+      "dhash_hex": "1c163c355ae8e533e0ebbcd878987339a6714cf819059060a72c472aaa552772",
+      "center_rgb": [
+        188.05,
+        160.82,
+        136.91
+      ],
+      "action_type": "tap",
+      "x": 634,
+      "y": 389,
+      "label": "close_global_speedup_modal",
+      "notes": "Safe X close on 全体加速 video-ad modal",
+      "hits": 0,
+      "created_at": 1795954897.624426,
+      "card_dhash_hex": "b980fd01ebc6ef811f089e3c3878a2ead9d5b33a01f0980d81933180e33971b1"
     }
   ],
   "stats": {

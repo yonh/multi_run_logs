@@ -163,6 +163,8 @@ def run_playlist(
     poll_interval_s: float = 1.0,
     allow_heuristic_reflex: bool = False,
     trajectory_dir: Optional[Path | str] = None,
+    jitter_px: float = 0.0,
+    delay_jitter_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Rotate across tracked farming games, applying layered experience and cooldowns."""
     if on_unknown not in ("skip", "stop"):
@@ -175,7 +177,11 @@ def run_playlist(
 
     owns_controller = controller is None
     ctrl = controller or DeviceController(
-        device_id, base_url=base_url, guard=make_yysg_guard()
+        device_id,
+        base_url=base_url,
+        guard=make_yysg_guard(),
+        jitter_px=jitter_px,
+        delay_jitter_ratio=delay_jitter_ratio,
     )
 
     try:

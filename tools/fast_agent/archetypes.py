@@ -69,10 +69,18 @@ def classify_scene_adaptive(img: Image.Image) -> tuple[str, float, dict[str, Any
     if reskin_hits == 3:
         return "courtyard", 0.85, {**diag, "reskin_hud_match": True, "nav_hits": nav_hits}
 
-    # Check if dynamic bubbles exist on an un-dimmed playfield when HUD differs slightly.
+    # Check if dynamic bubbles exist or top withdrawal HUD matches a darker/5-nav reskin (e.g. 爷爷的农院).
     c1 = _slice_metrics(arr, 10, 55, 110, 125)
     c4 = _slice_metrics(arr, 595, 1370, 705, 1470)
+    center = _slice_metrics(arr, 140, 420, 580, 1080)
     edge_v = (c1["v_mean"] + c4["v_mean"]) / 2.0
+    if (
+        tl["ro"] >= 0.15
+        and tr["wg"] >= 0.10
+        and edge_v >= 0.55
+        and center["w"] < 0.18
+    ):
+        return "courtyard", 0.82, {**diag, "reskin_withdrawal_hud": True}
     if edge_v >= 0.58 and (top_left_ok or bottom_nav_ok):
         bubbles = scan_dynamic_bubbles(arr)
         if bubbles:
@@ -290,11 +298,16 @@ class FarmingArchetypeRunner:
         known_fixed_plots = sum(
             1 for p in board.plots if p.visual_state not in ("unknown",)
         )
+        is_fixed_4x2_hud = int(board.anchor_scores.get("hit_count", 0)) >= 4
 
         use_dynamic = False
         if self.layout == "dynamic_bubbles":
             use_dynamic = True
-        elif self.layout == "auto" and not fixed_actions and known_fixed_plots < 2:
+        elif (
+            self.layout == "auto"
+            and not fixed_actions
+            and (not is_fixed_4x2_hud or known_fixed_plots < 2)
+        ):
             use_dynamic = True
 
         if not use_dynamic:

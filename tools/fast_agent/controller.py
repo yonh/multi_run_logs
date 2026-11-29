@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import io
 import json
+import random
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional, Sequence
@@ -190,6 +191,8 @@ class DeviceController:
         http_timeout_s: float = 5.0,
         frame_w_default: int = 720,
         frame_h_default: int = 1506,
+        jitter_px: float = 0.0,
+        delay_jitter_ratio: float = 0.0,
     ) -> None:
         self.device_id = device_id
         self.base_url = base_url.rstrip("/")
@@ -209,6 +212,33 @@ class DeviceController:
         self._meta: Optional[DeviceMeta] = None
         self.last_frame_w = frame_w_default
         self.last_frame_h = frame_h_default
+        self.jitter_px = float(jitter_px)
+        self.delay_jitter_ratio = float(delay_jitter_ratio)
+
+    def _apply_safe_jitter(
+        self, x: int, y: int, frame_w: int, frame_h: int
+    ) -> tuple[int, int]:
+        if self.jitter_px <= 0:
+            return x, y
+        max_off = int(self.jitter_px)
+        sigma = self.jitter_px * 0.5
+        for _ in range(5):
+            dx = max(-max_off, min(max_off, round(random.gauss(0.0, sigma))))
+            dy = max(-max_off, min(max_off, round(random.gauss(0.0, sigma))))
+            nx = max(0, min(frame_w - 1, x + dx))
+            ny = max(0, min(frame_h - 1, y + dy))
+            if self.guard.check_point(nx, ny, frame_w=frame_w, frame_h=frame_h) is None:
+                return nx, ny
+        return x, y
+
+    def _jitter_delay_s(self, delay_ms: int) -> float:
+        if delay_ms <= 0:
+            return 0.0
+        if self.delay_jitter_ratio > 0:
+            low = max(0.1, 1.0 - self.delay_jitter_ratio)
+            high = 1.0 + self.delay_jitter_ratio
+            return (delay_ms * random.uniform(low, high)) / 1000.0
+        return delay_ms / 1000.0
 
     def __enter__(self) -> "DeviceController":
         return self
@@ -475,7 +505,8 @@ class DeviceController:
             fw, fh = before_frame.frame_w, before_frame.frame_h
             self.guard.assert_tap_safe(x, y, frame_w=fw, frame_h=fh)
 
-        dev_x, dev_y = self.frame_to_device(x, y, frame_w=fw, frame_h=fh)
+        tx, ty = self._apply_safe_jitter(x, y, fw, fh)
+        dev_x, dev_y = self.frame_to_device(tx, ty, frame_w=fw, frame_h=fh)
         cmd_id = self._post_command({"type": "tap", "x": dev_x, "y": dev_y})
         cmd_status, ack_ms = self._poll_command(cmd_id)
 
@@ -486,7 +517,7 @@ class DeviceController:
             roi_diff = compute_roi_diff(before_frame.image, after_frame.image, roi=roi)
 
         if post_delay_ms > 0:
-            time.sleep(post_delay_ms / 1000.0)
+            time.sleep(self._jitter_delay_s(post_delay_ms))
 
         total_ms = (time.monotonic() - t0) * 1000.0
         ok = cmd_status == "done"
@@ -499,8 +530,8 @@ class DeviceController:
             total_ms=total_ms,
             roi_diff=roi_diff,
             effective=effective,
-            frame_x=x,
-            frame_y=y,
+            frame_x=tx,
+            frame_y=ty,
             dev_x=dev_x,
             dev_y=dev_y,
             before_seq=before_frame.seq,
@@ -727,7 +758,7 @@ class DeviceController:
             if idx + 1 < len(steps) and delay_provider is not None:
                 delay_ms = max(0, int(delay_provider(step)))
                 if delay_ms > 0:
-                    time.sleep(delay_ms / 1000.0)
+                    time.sleep(self._jitter_delay_s(delay_ms))
                     current_frame = self.fetch_frame()
 
         return SequenceResult(

@@ -1,9 +1,20 @@
 {
   "pkg": "com.hxy.fyzs",
-  "updated_at": 1795951416.8805451,
+  "updated_at": 1795954269.179339,
   "q_table": {
     "fish_pond::restock_bubble": {
       "slot_type": "fish_pond",
+      "visual_state": "restock_bubble",
+      "attempts": 3,
+      "effective_count": 1,
+      "noop_count": 1,
+      "popup_count": 1,
+      "trap_count": 0,
+      "q_value": 0.055,
+      "ema_diff": 0.15979
+    },
+    "livestock_pen::restock_bubble": {
+      "slot_type": "livestock_pen",
       "visual_state": "restock_bubble",
       "attempts": 2,
       "effective_count": 1,
@@ -11,18 +22,7 @@
       "popup_count": 1,
       "trap_count": 0,
       "q_value": 0.25,
-      "ema_diff": 0.22827
-    },
-    "livestock_pen::restock_bubble": {
-      "slot_type": "livestock_pen",
-      "visual_state": "restock_bubble",
-      "attempts": 1,
-      "effective_count": 1,
-      "noop_count": 0,
-      "popup_count": 0,
-      "trap_count": 0,
-      "q_value": 1.0,
-      "ema_diff": 0.26927
+      "ema_diff": 0.31511
     },
     "plot::harvest_cash": {
       "slot_type": "plot",
@@ -39,11 +39,11 @@
   "timings": {
     "plot_tap": {
       "category": "plot_tap",
-      "delay_ms": 596,
+      "delay_ms": 1085,
       "min_ms": 140,
       "max_ms": 2000,
       "successes": 3,
-      "backoffs": 1
+      "backoffs": 3
     },
     "popup_close": {
       "category": "popup_close",
@@ -51,7 +51,7 @@
       "min_ms": 140,
       "max_ms": 2000,
       "successes": 0,
-      "backoffs": 4
+      "backoffs": 20
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -65,8 +65,8 @@
   "popup_reflexes": [],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 8,
-    "total_step_ms": 2769.96,
-    "avg_action_ms": 346.24
+    "total_steps": 26,
+    "total_step_ms": 8817.74,
+    "avg_action_ms": 339.14
   }
 }

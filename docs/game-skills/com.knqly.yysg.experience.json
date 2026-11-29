@@ -1,6 +1,6 @@
 {
   "pkg": "com.knqly.yysg",
-  "updated_at": 1795951468.227201,
+  "updated_at": 1795955121.842156,
   "q_table": {
     "plot::pest": {
       "slot_type": "plot",
@@ -16,13 +16,13 @@
     "plot::harvest_cash": {
       "slot_type": "plot",
       "visual_state": "harvest_cash",
-      "attempts": 6,
-      "effective_count": 6,
+      "attempts": 9,
+      "effective_count": 9,
       "noop_count": 0,
       "popup_count": 0,
       "trap_count": 0,
       "q_value": 1.0,
-      "ema_diff": 0.10282
+      "ema_diff": 0.23207
     },
     "brew::brew_ready": {
       "slot_type": "brew",
@@ -38,24 +38,24 @@
     "fish_pond::restock_bubble": {
       "slot_type": "fish_pond",
       "visual_state": "restock_bubble",
-      "attempts": 2,
-      "effective_count": 1,
-      "noop_count": 1,
-      "popup_count": 0,
-      "trap_count": 0,
-      "q_value": 0.58,
-      "ema_diff": 0.01196
-    },
-    "livestock_pen::restock_bubble": {
-      "slot_type": "livestock_pen",
-      "visual_state": "restock_bubble",
-      "attempts": 8,
-      "effective_count": 7,
+      "attempts": 5,
+      "effective_count": 4,
       "noop_count": 1,
       "popup_count": 0,
       "trap_count": 0,
       "q_value": 0.8559,
-      "ema_diff": 0.19498
+      "ema_diff": 0.09893
+    },
+    "livestock_pen::restock_bubble": {
+      "slot_type": "livestock_pen",
+      "visual_state": "restock_bubble",
+      "attempts": 13,
+      "effective_count": 11,
+      "noop_count": 2,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 0.8317,
+      "ema_diff": 0.18087
     },
     "livestock_pen::harvest_cash": {
       "slot_type": "livestock_pen",
@@ -67,24 +67,35 @@
       "trap_count": 0,
       "q_value": 1.0,
       "ema_diff": 0.12044
+    },
+    "plot::empty_seed": {
+      "slot_type": "plot",
+      "visual_state": "empty_seed",
+      "attempts": 4,
+      "effective_count": 3,
+      "noop_count": 1,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 0.7942,
+      "ema_diff": 0.06909
     }
   },
   "timings": {
     "plot_tap": {
       "category": "plot_tap",
-      "delay_ms": 169,
+      "delay_ms": 140,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 15,
-      "backoffs": 2
+      "successes": 28,
+      "backoffs": 4
     },
     "popup_close": {
       "category": "popup_close",
-      "delay_ms": 1548,
+      "delay_ms": 1760,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 7,
-      "backoffs": 7
+      "successes": 13,
+      "backoffs": 10
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -126,7 +137,7 @@
       "y": 1240,
       "label": "plant_all_herbs",
       "notes": "Safe 一键种植 button inside 种植药材 modal; no video icon",
-      "hits": 11,
+      "hits": 18,
       "created_at": 1795949601.53867,
       "card_dhash_hex": "9b2d9e7a0db4394c72d2e5a4ca4b96936d26da0db639ed72d814386c6090f6c8"
     },
@@ -262,15 +273,15 @@
       "y": 1240,
       "label": "restock_all_animals",
       "notes": "Safe 一键养殖 button inside 动物药材 modal; no video icon",
-      "hits": 8,
+      "hits": 9,
       "created_at": 1795950189.6197062,
-      "card_dhash_hex": ""
+      "card_dhash_hex": "c6292e520db61b2872d26da4cb4196926d24db00044009001814386c60d09668"
     }
   ],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 89,
-    "total_step_ms": 30377.65,
-    "avg_action_ms": 341.32
+    "total_steps": 113,
+    "total_step_ms": 37437.89,
+    "avg_action_ms": 331.31
   }
 }

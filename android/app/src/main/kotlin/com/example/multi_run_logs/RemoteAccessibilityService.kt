@@ -11,6 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -94,9 +95,16 @@ class RemoteAccessibilityService : AccessibilityService() {
     // ---------- 手势执行（dispatchGesture 为异步回调，用 latch 拿结果） ----------
 
     private fun performTap(x: Float, y: Float): Boolean {
-        val path = Path().apply { moveTo(x, y) }
-        // 时长 1ms 的单点 stroke 即为点击。
-        return dispatch(GestureDescription.StrokeDescription(path, 0L, 1L))
+        val rng = ThreadLocalRandom.current()
+        val durationMs = rng.nextLong(48L, 112L)
+        val dx = rng.nextFloat() * 3.0f - 1.5f
+        val dy = rng.nextFloat() * 3.0f - 1.5f
+        val path = Path().apply {
+            moveTo(x.coerceAtLeast(0f), y.coerceAtLeast(0f))
+            lineTo((x + dx).coerceAtLeast(0f), (y + dy).coerceAtLeast(0f))
+        }
+        // 模拟真实手指按压时长（48-111ms）与微小落点滚动偏移，避免固定 1ms 单点指纹。
+        return dispatch(GestureDescription.StrokeDescription(path, 0L, durationMs))
     }
 
     private fun performSwipe(

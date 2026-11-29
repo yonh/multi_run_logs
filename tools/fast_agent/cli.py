@@ -92,7 +92,11 @@ def cmd_run(args: argparse.Namespace) -> int:
     entry = reg.resolve(args.pkg)
     db = _make_db(args)
     with DeviceController(
-        args.device, base_url=args.server, guard=make_yysg_guard()
+        args.device,
+        base_url=args.server,
+        guard=make_yysg_guard(),
+        jitter_px=args.jitter_px,
+        delay_jitter_ratio=args.delay_jitter,
     ) as ctrl:
         if entry.layout == "courtyard_4x2":
             result = run_fast_episode(
@@ -171,6 +175,8 @@ def cmd_playlist(args: argparse.Namespace) -> int:
         on_unknown=args.on_unknown,
         ignore_cooldown=args.ignore_cooldown,
         allow_heuristic_reflex=args.allow_heuristic_reflex,
+        jitter_px=args.jitter_px,
+        delay_jitter_ratio=args.delay_jitter,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0 if result.get("status") != "STOPPED_ON_UNKNOWN" else 2
@@ -205,6 +211,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("--archetype", default=None)
     p_run.add_argument("--max-cycles", type=int, default=5)
     p_run.add_argument("--macro", action="store_true")
+    p_run.add_argument("--jitter-px", type=float, default=6.0)
+    p_run.add_argument("--delay-jitter", type=float, default=0.18)
     p_run.add_argument("--db-path", default=None)
     p_run.set_defaults(func=cmd_run)
 
@@ -243,6 +251,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--on-unknown", default="skip", choices=("skip", "stop")
     )
     p_play.add_argument("--allow-heuristic-reflex", action="store_true")
+    p_play.add_argument("--jitter-px", type=float, default=6.0)
+    p_play.add_argument("--delay-jitter", type=float, default=0.18)
     p_play.set_defaults(func=cmd_playlist)
 
     p_stats = sub.add_parser("stats", help="Print learned speedups & Q-table")

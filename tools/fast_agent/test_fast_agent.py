@@ -990,6 +990,57 @@ class TestFastAgent(unittest.TestCase):
         reg = GameRegistry()
         self.assertEqual(len(reg.list_packages()), 28)
 
+    def test_safe_humanized_jitter_varies_coords_without_entering_forbidden_zone(
+        self,
+    ) -> None:
+        img = Image.open(PROBE_1_PATH).convert("RGB")
+        state = _MockDeviceState([img])
+        server, url = _start_mock_server(state)
+        guard = make_yysg_guard()
+        try:
+            with DeviceController(
+                "mock-dev",
+                base_url=url,
+                guard=guard,
+                poll_interval_ms=5,
+                jitter_px=6.0,
+                delay_jitter_ratio=0.18,
+            ) as ctrl:
+                # 1. Near forbidden zone boundary: global_speedup_ad is (50, 1230, 215, 1315).
+                # (218, 1270) is safe, only 3px right of x2=215. No jittered point may enter forbidden zone!
+                near_pts = set()
+                for _ in range(25):
+                    res = ctrl.execute_tap(218, 1270, check_settle=False)
+                    self.assertIsNone(
+                        guard.check_point(res.frame_x, res.frame_y, frame_w=720, frame_h=1506)
+                    )
+                    self.assertLessEqual(abs(res.frame_x - 218), 6)
+                    self.assertLessEqual(abs(res.frame_y - 1270), 6)
+                    near_pts.add((res.frame_x, res.frame_y))
+                self.assertGreater(len(near_pts), 1)
+
+                # 2. Well inside safe playfield: coords vary organically across taps.
+                safe_pts = set()
+                for _ in range(25):
+                    res = ctrl.execute_tap(360, 750, check_settle=False)
+                    self.assertIsNone(
+                        guard.check_point(res.frame_x, res.frame_y, frame_w=720, frame_h=1506)
+                    )
+                    self.assertLessEqual(abs(res.frame_x - 360), 6)
+                    self.assertLessEqual(abs(res.frame_y - 750), 6)
+                    safe_pts.add((res.frame_x, res.frame_y))
+                self.assertGreater(len(safe_pts), 3)
+
+                # 3. Delay jitter stays within [1 - 0.18, 1 + 0.18] and varies.
+                delays = {round(ctrl._jitter_delay_s(500), 6) for _ in range(20)}
+                self.assertGreater(len(delays), 3)
+                for d in delays:
+                    self.assertGreaterEqual(d, 0.5 * 0.82 - 1e-6)
+                    self.assertLessEqual(d, 0.5 * 1.18 + 1e-6)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

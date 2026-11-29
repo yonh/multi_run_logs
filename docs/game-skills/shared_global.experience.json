@@ -1,6 +1,6 @@
 {
   "pkg": "shared_global",
-  "updated_at": 1795951138.3348532,
+  "updated_at": 1795954940.332017,
   "q_table": {},
   "timings": {
     "plot_tap": {
@@ -130,6 +130,57 @@
       "hits": 0,
       "created_at": 1795951138.3348072,
       "card_dhash_hex": "39ff6c53daa7a5486e56189804f703ec0310430d861b8c0003428696092c186f"
+    },
+    {
+      "reflex_id": "2f754185e0",
+      "dhash_hex": "01ca07940f780ff817e0c1c78387073d067e0cc219a1b0e3e00fc0098b7131dc",
+      "center_rgb": [
+        218.23,
+        186.16,
+        185.48
+      ],
+      "action_type": "tap",
+      "x": 410,
+      "y": 115,
+      "label": "close_ad_skip_banner",
+      "notes": "Tap 跳过 on top-left ad SDK countdown bar",
+      "hits": 0,
+      "created_at": 1795954251.078743,
+      "card_dhash_hex": "01fe0b701c48ec61c8a99107200e40df91ee038286146e008383c50f891e8167"
+    },
+    {
+      "reflex_id": "b57c8a8c44",
+      "dhash_hex": "00ca039425780ff816e041c3c387871d0e618c5838b170c3e00fc0118a7939cc",
+      "center_rgb": [
+        167.92,
+        173.61,
+        182.87
+      ],
+      "action_type": "tap",
+      "x": 357,
+      "y": 1006,
+      "label": "close_ad_gift_persist_exit",
+      "notes": "Tap 坚持退出 on 再看N秒可领取奖励 gift modal",
+      "hits": 0,
+      "created_at": 1795954252.879383,
+      "card_dhash_hex": "01b60b7024805100e001e003c00d809981018203023045018383c105891e819f"
+    },
+    {
+      "reflex_id": "3b4a037c83",
+      "dhash_hex": "09ce3b1c27304e60c9e39ccb799193224660cccb98227015e5405830b0a53000",
+      "center_rgb": [
+        215.52,
+        171.79,
+        162.57
+      ],
+      "action_type": "tap",
+      "x": 635,
+      "y": 114,
+      "label": "close_ad_skip_top_right",
+      "notes": "Tap top-right 跳过 on ad SDK screen (获得加速机会)",
+      "hits": 0,
+      "created_at": 1795954940.331989,
+      "card_dhash_hex": "38e271ccf0bba3cd9b1b31a8a65510cc6190430be615cc0003a4c549db04166e"
     }
   ],
   "stats": {

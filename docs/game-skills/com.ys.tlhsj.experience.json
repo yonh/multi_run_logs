@@ -1,0 +1,61 @@
+{
+  "pkg": "com.ys.tlhsj",
+  "updated_at": 1795954912.384759,
+  "q_table": {
+    "plot::harvest_cash": {
+      "slot_type": "plot",
+      "visual_state": "harvest_cash",
+      "attempts": 7,
+      "effective_count": 7,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.16309
+    },
+    "fish_pond::harvest_cash": {
+      "slot_type": "fish_pond",
+      "visual_state": "harvest_cash",
+      "attempts": 1,
+      "effective_count": 1,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.09148
+    }
+  },
+  "timings": {
+    "plot_tap": {
+      "category": "plot_tap",
+      "delay_ms": 232,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 8,
+      "backoffs": 0
+    },
+    "popup_close": {
+      "category": "popup_close",
+      "delay_ms": 877,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 1
+    },
+    "nav_switch": {
+      "category": "nav_switch",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    }
+  },
+  "popup_reflexes": [],
+  "stats": {
+    "baseline_action_ms": 3000.0,
+    "total_steps": 9,
+    "total_step_ms": 2682.16,
+    "avg_action_ms": 298.02
+  }
+}
