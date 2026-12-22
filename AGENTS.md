@@ -62,8 +62,16 @@ Agent 可以通过服务端 API 直接在被控手机上玩游戏，并可通过
    - `inspect`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py inspect --image live --device <ID> --pkg <PKG>`
    - `run`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py run --device <ID> --pkg <PKG> --max-cycles 4`
    - `teach-popup`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py teach-popup --image <path> --action <tap|back> [--x X --y Y] --label <name> --scope <pkg|archetype|global> --notes "<why_safe>"`
+   - `preview-tap`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py preview-tap --image live --device <ID> --point x,y[,label] --coord-space frame --crop-w 180 --crop-h 90 --zoom 5 --output /tmp/tap_preview.jpg`（先把候选点画到实时截图/裁剪图上，确认后再发点击）
+   - `save-tap-profile`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py save-tap-profile --device <ID> --pkg <PKG> --action <function> --x X --y Y --coord-space frame`（把验证有效的坐标按设备+游戏+功能沉淀到 `docs/game-skills/coordinate_profiles.json`；不同手机不可直接复用）
    - `playlist`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py playlist --device <ID> --genre farming --max-cycles 4 --on-unknown skip`
    - `stats`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py stats --pkg <PKG>`
+   - `vlm-probe`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py vlm-probe --image live --device <ID> --instruction "<单步目标>"`（直连 LM Studio，只输出/换算 MAI mobile_use 动作，不执行）
+   - `vlm-act`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py vlm-act --device <ID> --pkg <PKG> --instruction "<单步目标>" --roi x1,y1,x2,y2[,name] [--profile-action <已验证动作>|--snap-point x,y] [--expect-scene courtyard|modal_popup|subpage] [--execute]`（默认 dry-run；真实 click 必须显式给 `--roi`）
+   - `vlm-benchmark`：`/opt/homebrew/bin/python3.14 tools/fast_agent/cli.py vlm-benchmark --cases <cases.jsonl> --model mai-ui-2b-v2 --output <report.json>`（离线评估视觉框命中率、协议解析率、延迟、相对已验证执行点的距离和 `forbidden_box` 安全违规率）
+   - `run/playlist --vlm-shadow`：未知弹层触发 `NEEDS_SLOW_BRAIN` 时，调用本地 VLM 记录一步安全关闭/返回建议并附着到 JSON，但永远不执行；用于积累 shadow-mode 数据，不是自动接管。
+
+**本地 VLM 桥接安全原则**：小模型输出只是动作建议，不是可信指令。生产路径必须经过 `mobile_use` 协议解析、`999×999 → frame → device` 坐标换算、ROI 白名单、`ForbiddenZoneGuard`、可选已验证坐标 profile/snap 纠偏，以及术后场景验证。几何上落入目标框不等于真实热区命中；`cmd_status=done` 和像素 `roi_diff` 也不等于业务成功，关键动作必须尽可能用 `--expect-scene` 或人工新帧验收。
 
 ## 省操作的关键：批量下发
 

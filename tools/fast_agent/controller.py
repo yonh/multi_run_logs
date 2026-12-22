@@ -569,7 +569,7 @@ class DeviceController:
                 "y1": dy1,
                 "x2": dx2,
                 "y2": dy2,
-                "durationMs": duration_ms,
+                "duration_ms": duration_ms,
             }
         )
         cmd_status, ack_ms = self._poll_command(cmd_id)

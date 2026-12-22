@@ -17,6 +17,7 @@ from .controller import (
     FrameSnapshot,
     compute_roi_diff,
 )
+from .coordinate_profiles import lookup_coordinate_profile
 from .experience_db import ExperienceDB, LayeredExperienceDB, PopupReflex
 
 PACKAGE_NAME = "com.knqly.yysg"
@@ -61,7 +62,6 @@ def make_yysg_modal_guard() -> ForbiddenZoneGuard:
     """Modal guard allows modal top-right X (e.g. 665,125 / 666,250) while blocking status-bar/speedup traps."""
     modal_zones = (
         ForbiddenZone("top_status_guard", 0, 0, 720, 95),
-        ForbiddenZone("cash_5000_ad", 615, 280, 720, 355),
         ForbiddenZone("global_speedup_ad", 50, 1230, 215, 1315),
     )
     return ForbiddenZoneGuard(modal_zones, ref_w=REF_W, ref_h=REF_H)
@@ -530,13 +530,23 @@ def _execute_popup_reflex(
         res = controller.execute_back(before_frame=frame, check_settle=True)
     else:
         assert reflex.x is not None and reflex.y is not None
+        tap_x = reflex.x
+        tap_y = reflex.y
+        profile = lookup_coordinate_profile(
+            controller.device_id,
+            getattr(db, "pkg", ""),
+            reflex.label,
+        )
+        if profile is not None:
+            tap_x = int(round(float(profile["x"])))
+            tap_y = int(round(float(profile["y"])))
         prev_guard = controller.guard
         try:
             if analyze_frame(frame.image).scene != "courtyard":
                 controller.guard = make_yysg_modal_guard()
             res = controller.execute_tap(
-                reflex.x,
-                reflex.y,
+                tap_x,
+                tap_y,
                 before_frame=frame,
                 post_delay_ms=0,
                 check_settle=True,
@@ -551,8 +561,11 @@ def _execute_popup_reflex(
             "reflex_id": reflex.reflex_id,
             "label": reflex.label,
             "action_type": reflex.action_type,
-            "x": reflex.x,
-            "y": reflex.y,
+            "x": tap_x if reflex.action_type != "back" else reflex.x,
+            "y": tap_y if reflex.action_type != "back" else reflex.y,
+            "reflex_x": reflex.x,
+            "reflex_y": reflex.y,
+            "coordinate_profile": bool(profile) if reflex.action_type != "back" else False,
             "ack_ms": round(res.ack_ms, 2),
             "total_ms": round(res.total_ms, 2),
             "roi_diff": round(res.roi_diff, 4),

@@ -1,6 +1,6 @@
 {
   "pkg": "archetype_farming",
-  "updated_at": 1795956590.510658,
+  "updated_at": 1796455624.148896,
   "q_table": {
     "plot::pest": {
       "slot_type": "plot",
@@ -316,6 +316,74 @@
       "hits": 0,
       "created_at": 1795956590.510612,
       "card_dhash_hex": "926cf2456b0ad401e81390138007440e00d00392c7258f4807e0074006134ecf"
+    },
+    {
+      "reflex_id": "6aed32462e",
+      "dhash_hex": "c2c2ab6454b8f074f42cbe5c18bb3136666c4d9899b133c46680c989b031109f",
+      "center_rgb": [
+        209.53,
+        188.63,
+        151.09
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1199,
+      "label": "restock_all_animals",
+      "notes": "养殖动物生产抽屉，绿色一键养殖为安全补栏操作；不是广告",
+      "hits": 0,
+      "created_at": 1796452477.189148,
+      "card_dhash_hex": "7e407ec03db46d6e958496118c631cdb494c6718d631cda49f043a587000a0ca"
+    },
+    {
+      "reflex_id": "a5e4cf0b4a",
+      "dhash_hex": "c2c2ab6454b9e5368c2c7951f2b33936666ce49999b933d46680c90990b1109f",
+      "center_rgb": [
+        205.83,
+        183.61,
+        135.37
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1199,
+      "label": "plant_all_crops",
+      "notes": "种植作物生产抽屉，绿色一键种植为安全补种操作；优先带订单角标作物，非广告",
+      "hits": 0,
+      "created_at": 1796452594.575289,
+      "card_dhash_hex": "2a59409241c46f907f2506938f6318ca494c7b18d439ccb49f043a587000c4ca"
+    },
+    {
+      "reflex_id": "0f63c62024",
+      "dhash_hex": "c2c2ab6554d9e031f067e0cf818e331cc6780cc819b070c6e199c900b0b100db",
+      "center_rgb": [
+        224.03,
+        204.89,
+        158.61
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1095,
+      "label": "harvest_normal_no_ad",
+      "notes": "丰收弹层：黄色立即领取带视频广告；点底部普通收获，非广告收割，随后应一键种植/手动补种",
+      "hits": 0,
+      "created_at": 1796452807.324107,
+      "card_dhash_hex": "fcd0f803fc07fa0fe007c00f0c1e3838c1f0039a06300de01fc76f1e9078210f"
+    },
+    {
+      "reflex_id": "097e7568b5",
+      "dhash_hex": "c23ea86c5488a8f160e70cc783813f2a66726cec999930706211c90190a1009d",
+      "center_rgb": [
+        223.48,
+        201.2,
+        164.72
+      ],
+      "action_type": "tap",
+      "x": 667,
+      "y": 309,
+      "label": "close_memory_fragment_modal",
+      "notes": "回忆碎片/赶集诱导收集层；黄色开心收下带视频图标，右上X安全关闭，不领取碎片",
+      "hits": 0,
+      "created_at": 1796455624.148864,
+      "card_dhash_hex": "6d005a05834b8d87a027c0418e9311b6b8e219c45638cc7009e0034810502707"
     }
   ],
   "stats": {

@@ -1,0 +1,38 @@
+{
+  "pkg": "com.sm.xxyj",
+  "updated_at": 1796729240.534833,
+  "q_table": {},
+  "timings": {
+    "plot_tap": {
+      "category": "plot_tap",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    },
+    "popup_close": {
+      "category": "popup_close",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    },
+    "nav_switch": {
+      "category": "nav_switch",
+      "delay_ms": 650,
+      "min_ms": 140,
+      "max_ms": 2000,
+      "successes": 0,
+      "backoffs": 0
+    }
+  },
+  "popup_reflexes": [],
+  "stats": {
+    "baseline_action_ms": 3000.0,
+    "total_steps": 0,
+    "total_step_ms": 0.0,
+    "avg_action_ms": 830.0
+  }
+}

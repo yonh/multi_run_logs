@@ -201,6 +201,18 @@ def run_playlist(
 
         for pkg in target_pkgs:
             entry = reg.resolve(pkg)
+            if entry.archetype != "farming":
+                results.append(
+                    {
+                        "pkg": pkg,
+                        "label": entry.label,
+                        "archetype": entry.archetype,
+                        "layout": entry.layout,
+                        "status": "SKIPPED_UNSUPPORTED_ARCHETYPE",
+                        "reason": "playlist currently only supports farming archetype runners",
+                    }
+                )
+                continue
             if not ignore_cooldown and state_store.is_on_cooldown(pkg):
                 cd_entry = state_store.games.get(pkg, {})
                 results.append(

@@ -88,7 +88,7 @@
     "com.hnscsj.yydny": {
       "label": "爷爷的农院",
       "archetype": "farming",
-      "layout": "auto"
+      "layout": "dynamic_bubbles"
     },
     "com.ys.bcsx": {
       "label": "百草生香",
@@ -97,8 +97,8 @@
     },
     "com.hainanykgs.zxdfd": {
       "label": "真香大饭店",
-      "archetype": "farming",
-      "layout": "auto"
+      "archetype": "restaurant",
+      "layout": "restaurant_hall"
     },
     "com.xy.jdxx": {
       "label": "简单修仙",

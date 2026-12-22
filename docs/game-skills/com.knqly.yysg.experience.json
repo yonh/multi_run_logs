@@ -1,6 +1,6 @@
 {
   "pkg": "com.knqly.yysg",
-  "updated_at": 1795956621.6701791,
+  "updated_at": 1796812444.386039,
   "q_table": {
     "plot::pest": {
       "slot_type": "plot",
@@ -16,49 +16,82 @@
     "plot::harvest_cash": {
       "slot_type": "plot",
       "visual_state": "harvest_cash",
-      "attempts": 14,
-      "effective_count": 14,
+      "attempts": 68,
+      "effective_count": 68,
       "noop_count": 0,
       "popup_count": 0,
       "trap_count": 0,
       "q_value": 1.0,
-      "ema_diff": 0.221
+      "ema_diff": 0.17661
     },
     "brew::brew_ready": {
       "slot_type": "brew",
       "visual_state": "brew_ready",
-      "attempts": 2,
-      "effective_count": 0,
-      "noop_count": 0,
-      "popup_count": 2,
+      "attempts": 4,
+      "effective_count": 1,
+      "noop_count": 1,
+      "popup_count": 1,
       "trap_count": 0,
-      "q_value": -1.5,
-      "ema_diff": 0.00747
+      "q_value": -0.289,
+      "ema_diff": 0.1453
     },
     "fish_pond::restock_bubble": {
       "slot_type": "fish_pond",
       "visual_state": "restock_bubble",
-      "attempts": 7,
-      "effective_count": 6,
-      "noop_count": 1,
+      "attempts": 27,
+      "effective_count": 21,
+      "noop_count": 6,
       "popup_count": 0,
       "trap_count": 0,
-      "q_value": 0.9294,
-      "ema_diff": 0.0723
+      "q_value": 0.592,
+      "ema_diff": 0.17126
     },
     "livestock_pen::restock_bubble": {
       "slot_type": "livestock_pen",
       "visual_state": "restock_bubble",
-      "attempts": 14,
-      "effective_count": 11,
+      "attempts": 24,
+      "effective_count": 20,
       "noop_count": 2,
-      "popup_count": 1,
+      "popup_count": 2,
       "trap_count": 0,
-      "q_value": 0.1322,
-      "ema_diff": 0.21782
+      "q_value": 0.6079,
+      "ema_diff": 0.23693
     },
     "livestock_pen::harvest_cash": {
       "slot_type": "livestock_pen",
+      "visual_state": "harvest_cash",
+      "attempts": 3,
+      "effective_count": 3,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 1.0,
+      "ema_diff": 0.1752
+    },
+    "plot::empty_seed": {
+      "slot_type": "plot",
+      "visual_state": "empty_seed",
+      "attempts": 30,
+      "effective_count": 22,
+      "noop_count": 0,
+      "popup_count": 0,
+      "trap_count": 0,
+      "q_value": 0.9412,
+      "ema_diff": 0.18815
+    },
+    "order::order_ready": {
+      "slot_type": "order",
+      "visual_state": "order_ready",
+      "attempts": 4,
+      "effective_count": 1,
+      "noop_count": 1,
+      "popup_count": 1,
+      "trap_count": 0,
+      "q_value": -0.289,
+      "ema_diff": 0.08973
+    },
+    "fish_pond::harvest_cash": {
+      "slot_type": "fish_pond",
       "visual_state": "harvest_cash",
       "attempts": 1,
       "effective_count": 1,
@@ -66,36 +99,25 @@
       "popup_count": 0,
       "trap_count": 0,
       "q_value": 1.0,
-      "ema_diff": 0.12044
-    },
-    "plot::empty_seed": {
-      "slot_type": "plot",
-      "visual_state": "empty_seed",
-      "attempts": 5,
-      "effective_count": 4,
-      "noop_count": 1,
-      "popup_count": 0,
-      "trap_count": 0,
-      "q_value": 0.8559,
-      "ema_diff": 0.05286
+      "ema_diff": 0.17874
     }
   },
   "timings": {
     "plot_tap": {
       "category": "plot_tap",
-      "delay_ms": 189,
+      "delay_ms": 140,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 36,
-      "backoffs": 5
+      "successes": 135,
+      "backoffs": 22
     },
     "popup_close": {
       "category": "popup_close",
-      "delay_ms": 1838,
+      "delay_ms": 1198,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 17,
-      "backoffs": 12
+      "successes": 63,
+      "backoffs": 34
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -103,7 +125,7 @@
       "min_ms": 140,
       "max_ms": 2000,
       "successes": 0,
-      "backoffs": 4
+      "backoffs": 6
     }
   },
   "popup_reflexes": [
@@ -137,7 +159,7 @@
       "y": 1240,
       "label": "plant_all_herbs",
       "notes": "Safe 一键种植 button inside 种植药材 modal; no video icon",
-      "hits": 22,
+      "hits": 70,
       "created_at": 1795949601.53867,
       "card_dhash_hex": "9b2d9e7a0db4394c72d2e5a4ca4b96936d26da0db639ed72d814386c6090f6c8"
     },
@@ -171,7 +193,7 @@
       "y": 250,
       "label": "close_pharmacy_brewing",
       "notes": "Safe X close button on 药房 brewing modal (allowed by modal guard)",
-      "hits": 5,
+      "hits": 6,
       "created_at": 1795949876.774782,
       "card_dhash_hex": "a0414204fc0bf81be01bc032207060d481198ee31dc6b38d6338ca35946b0988"
     },
@@ -188,7 +210,7 @@
       "y": 445,
       "label": "close_sky_redpacket_ad",
       "notes": "White X close button on 天降红包 video ad trap; avoids 开心收下",
-      "hits": 3,
+      "hits": 9,
       "created_at": 1795949923.2455099,
       "card_dhash_hex": "21d0093a96f703ae159ed238582cf101fe133cd00ab014082b18023218768bbf"
     },
@@ -273,15 +295,66 @@
       "y": 1240,
       "label": "restock_all_animals",
       "notes": "Safe 一键养殖 button inside 动物药材 modal; no video icon",
-      "hits": 9,
+      "hits": 11,
       "created_at": 1795950189.6197062,
       "card_dhash_hex": "c6292e520db61b2872d26da4cb4196926d24db00044009001814386c60d09668"
+    },
+    {
+      "reflex_id": "f18c015906",
+      "dhash_hex": "332203545698f8300f2518cf538ea338e6714ce099c6300ca11ad326a6cdab41",
+      "center_rgb": [
+        195.67,
+        175.68,
+        143.21
+      ],
+      "action_type": "tap",
+      "x": 653,
+      "y": 443,
+      "label": "close_feed_ad_modal",
+      "notes": "补充粮食为视频广告喂食弹层；立即喂食带微信/视频图标不点，右上X安全关闭",
+      "hits": 2,
+      "created_at": 1796804470.830313,
+      "card_dhash_hex": "3e04043a03b4832b5a67b4cf49f234f351e693c16782ce0e0d1cc23818760c1f"
+    },
+    {
+      "reflex_id": "ed0da6f969",
+      "dhash_hex": "66424cc4d3198457342c60d90cba196432486490c9219243241bd336a6cd138c",
+      "center_rgb": [
+        196.97,
+        187.22,
+        158.62
+      ],
+      "action_type": "tap",
+      "x": 672,
+      "y": 198,
+      "label": "close_story_recall_modal",
+      "notes": "蓝颜剧情/5000元诱导弹层新版位置；右上白色X安全关闭，不点剧情解锁/到账内容",
+      "hits": 1,
+      "created_at": 1796804685.949482,
+      "card_dhash_hex": "c2038543c88418088139037206640dc81d9037282c40d880b10362068010a2a8"
+    },
+    {
+      "reflex_id": "2a07d7769b",
+      "dhash_hex": "72c2e3c4439913f112e123c82f90f961f241e491e835f04be002c226a4cd528d",
+      "center_rgb": [
+        107.74,
+        80.73,
+        59.52
+      ],
+      "action_type": "tap",
+      "x": 360,
+      "y": 1125,
+      "label": "claim_order_reward_yysg",
+      "notes": "第56个订单奖励恭喜获得弹层；开心收下无视频图标，为普通奖励确认，可点击",
+      "hits": 2,
+      "created_at": 1796804706.826943,
+      "card_dhash_hex": "c03b97344c389c7801f91bf07ee0fdc1e989f300a440d0c5adca404280087aa7"
     }
   ],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 128,
-    "total_step_ms": 42190.75,
-    "avg_action_ms": 329.62
+    "total_steps": 314,
+    "total_step_ms": 98303.76,
+    "avg_action_ms": 313.07
   }
 }

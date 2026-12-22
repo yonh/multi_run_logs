@@ -1,0 +1,154 @@
+{
+  "_doc": "Verified multi-step action combos replayed by `cli.py combo`. Coordinates are 720x1506 frame space. 'verify:true' aborts to NEEDS_SLOW_BRAIN when the tap produces no visual change. Steps marked 'precondition' assume the described UI state; use --prefix x,y for variable bubble positions.",
+  "com.hnscsj.yydny": {
+    "switch_in": {
+      "desc": "Safe app switch into this game via tracker (never use recents swipe)",
+      "steps": [
+        {"op": "switch", "pkg": "com.hnscsj.yydny", "tracker_wait": 3.5, "wait": 9, "note": "tracker->launch"}
+      ]
+    },
+    "plant_fill": {
+      "desc": "Precondition: 种植作物 drawer open. Select order-badged card then 一键种植, then close X",
+      "steps": [
+        {"op": "tap", "xy": [180, 730], "wait": 1.8, "note": "select order card (草莓/首个)"},
+        {"op": "tap", "xy": [358, 1128], "wait": 2.5, "note": "一键种植"},
+        {"op": "tap", "xy": [672, 245], "wait": 1.5, "note": "close drawer X"}
+      ]
+    },
+    "breed_fish_order": {
+      "desc": "Precondition: 养殖小鱼 drawer open. Select 黄花鱼 (order card, top-left) then 一键养殖",
+      "steps": [
+        {"op": "tap", "xy": [180, 730], "wait": 1.8, "note": "黄花鱼 card"},
+        {"op": "tap", "xy": [358, 1128], "wait": 2.5, "note": "一键养殖"},
+        {"op": "tap", "xy": [672, 245], "wait": 1.5, "note": "close X"}
+      ]
+    },
+    "breed_deer_order": {
+      "desc": "Precondition: 养殖动物 drawer open. Select 梅花鹿 (order card, top-left) then 一键养殖",
+      "steps": [
+        {"op": "tap", "xy": [180, 730], "wait": 1.8, "note": "梅花鹿 card"},
+        {"op": "tap", "xy": [358, 1128], "wait": 2.5, "note": "一键养殖"},
+        {"op": "tap", "xy": [672, 245], "wait": 1.5, "note": "close X"}
+      ]
+    },
+    "open_fish_drawer": {
+      "desc": "Precondition: courtyard. Tap 饲养 bubble on fish pond (left-bottom)",
+      "steps": [
+        {"op": "tap", "xy": [85, 940], "wait": 2.5, "verify": true, "note": "鱼塘饲养气泡"}
+      ]
+    },
+    "open_deer_drawer": {
+      "desc": "Precondition: courtyard. Tap 饲养 bubble on deer pen (right-bottom)",
+      "steps": [
+        {"op": "tap", "xy": [625, 945], "wait": 2.5, "verify": true, "note": "鹿栏饲养气泡"}
+      ]
+    },
+    "close_popup_x": {
+      "desc": "Close a generic popup via top-right X (drawer style). For ad layers use back instead",
+      "steps": [
+        {"op": "tap", "xy": [672, 245], "wait": 1.5, "note": "X"}
+      ]
+    }
+  },
+  "com.knqly.yysg": {
+    "switch_in": {
+      "desc": "Safe app switch into 悠悠时光 via tracker",
+      "steps": [
+        {"op": "switch", "pkg": "com.knqly.yysg", "tracker_wait": 3.5, "wait": 9}
+      ]
+    },
+    "replant_fields": {
+      "desc": "Precondition: 种植抽屉 open (tap an empty plot first). 一键种植 fills all empty plots",
+      "steps": [
+        {"op": "tap", "xy": [360, 1128], "wait": 2.5, "verify": true, "note": "一键种植"},
+        {"op": "key", "key": "back", "wait": 1.5, "note": "close drawer if still open"}
+      ]
+    },
+    "restock_pond": {
+      "desc": "Precondition: 水生抽屉 open. 一键养殖 refills pond",
+      "steps": [
+        {"op": "tap", "xy": [360, 1128], "wait": 2.5, "verify": true, "note": "一键养殖"}
+      ]
+    },
+    "restock_pen": {
+      "desc": "Precondition: 动物抽屉 open. Select 奶牛(order) then 一键养殖",
+      "steps": [
+        {"op": "tap", "xy": [180, 730], "wait": 1.8, "note": "奶牛 card"},
+        {"op": "tap", "xy": [360, 1128], "wait": 2.5, "verify": true, "note": "一键养殖"}
+      ]
+    },
+    "pharma_brew": {
+      "desc": "Precondition: 药房 open, product ready to collect. 收获 then 开始制药",
+      "steps": [
+        {"op": "tap", "xy": [360, 700], "wait": 2.0, "verify": true, "note": "收获成品"},
+        {"op": "tap", "xy": [360, 1128], "wait": 2.0, "note": "开始制药"}
+      ]
+    }
+  },
+  "com.xy.jdxx": {
+    "switch_in": {
+      "desc": "Safe app switch into 简单修仙 via tracker",
+      "steps": [
+        {"op": "switch", "pkg": "com.xy.jdxx", "tracker_wait": 3.5, "wait": 10}
+      ]
+    },
+    "tuna_collect": {
+      "desc": "Precondition: main screen, 吐纳 bubble visible at bottom-right. Collect N times",
+      "steps": [
+        {"op": "tap", "xy": [640, 1300], "wait": 1.5, "note": "吐纳 x1"},
+        {"op": "tap", "xy": [640, 1300], "wait": 1.5, "note": "吐纳 x2"},
+        {"op": "tap", "xy": [640, 1300], "wait": 1.5, "note": "吐纳 x3"}
+      ]
+    }
+  },
+  "com.hainanykgs.zxdfd": {
+    "switch_in": {
+      "desc": "Safe app switch into 真香大饭店 via tracker",
+      "steps": [
+        {"op": "switch", "pkg": "com.hainanykgs.zxdfd", "tracker_wait": 3.5, "wait": 10}
+      ]
+    },
+    "dismiss_welcome": {
+      "desc": "Precondition: welcome layer. Both claim buttons are ad traps; close via X",
+      "steps": [
+        {"op": "tap", "xy": [648, 262], "wait": 2.0, "note": "welcome X"}
+      ]
+    }
+  },
+  "com.hnsy.hjdxy": {
+    "switch_in": {
+      "desc": "怀旧的小院 (农院换皮, snow theme) via tracker",
+      "steps": [
+        {"op": "switch", "pkg": "com.hnsy.hjdxy", "tracker_wait": 3.5, "wait": 10}
+      ]
+    },
+    "dismiss_offline": {
+      "desc": "离线收益层: 开心收下(video) + 只要N are both ad traps; close X",
+      "steps": [
+        {"op": "tap", "xy": [672, 330], "wait": 2.0, "note": "X"}
+      ]
+    },
+    "veg_plant": {
+      "desc": "Precondition: 种植作物 drawer open. Select order card then 一键种植",
+      "steps": [
+        {"op": "tap", "xy": [180, 730], "wait": 1.8, "note": "order card"},
+        {"op": "tap", "xy": [360, 1128], "wait": 2.5, "note": "一键种植"},
+        {"op": "tap", "xy": [672, 245], "wait": 1.5, "note": "close X"}
+      ]
+    },
+    "tree_plant": {
+      "desc": "Precondition: 种植果树 drawer open. 一键种植",
+      "steps": [
+        {"op": "tap", "xy": [360, 1115], "wait": 2.5, "note": "一键种植"}
+      ]
+    }
+  },
+  "com.example.multi_run_logs": {
+    "to_foreground": {
+      "desc": "Bring tracker to foreground (required before launching games to avoid BAL)",
+      "steps": [
+        {"op": "launch", "pkg": "com.example.multi_run_logs", "wait": 3.5}
+      ]
+    }
+  }
+}

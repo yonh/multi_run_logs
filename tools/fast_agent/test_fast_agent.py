@@ -42,6 +42,7 @@ from fast_agent.yysg_skill import (
     PACKAGE_NAME,
     analyze_frame,
     make_yysg_guard,
+    make_yysg_modal_guard,
     plan_fast_actions,
     run_fast_episode,
 )
@@ -154,7 +155,29 @@ def _start_mock_server(state: _MockDeviceState) -> tuple[http.server.ThreadingHT
     return server, f"http://{host}:{port}"
 
 
+PROBE_FIXTURE_TESTS = {
+    "test_popup_dhash_matching_and_cli_teach",
+    "test_real_probe_frames_calibration",
+    "test_guarded_sequence_cancels_on_mid_burst_popup_and_uses_reflex",
+    "test_unknown_modal_returns_needs_slow_brain",
+    "test_pond_and_pen_timer_pill_classified_as_growing_timer",
+    "test_productive_drawer_reflex_rewards_parent_action",
+    "test_layered_experience_inherits_global_and_archetype_reflexes_and_q_priors",
+    "test_playlist_runner_rotates_on_cooldown_and_skips_unknown_modal",
+    "test_playlist_aborts_game_on_launch_failed_without_tapping_stale_screen",
+    "test_safe_humanized_jitter_varies_coords_without_entering_forbidden_zone",
+}
+
+
 class TestFastAgent(unittest.TestCase):
+    def setUp(self) -> None:
+        if self._testMethodName in PROBE_FIXTURE_TESTS and not (
+            PROBE_0_PATH.exists() and PROBE_1_PATH.exists()
+        ):
+            self.skipTest(
+                f"optional real-frame fixtures missing: {PROBE_0_PATH}, {PROBE_1_PATH}"
+            )
+
     def test_forbidden_zone_blocks_zero_network(self) -> None:
         guard = make_yysg_guard()
         # Pointing to unreachable port ensures any network attempt would fail/be noticed;
@@ -176,6 +199,14 @@ class TestFastAgent(unittest.TestCase):
         with self.assertRaises(ForbiddenZoneViolation):
             ctrl.execute_swipe(360, 700, 660, 230)
         ctrl.close()
+
+    def test_modal_guard_allows_top_right_close_over_courtyard_ad_zone(self) -> None:
+        guard = make_yysg_modal_guard()
+        self.assertIsNone(guard.check_point(667, 309))
+        with self.assertRaises(ForbiddenZoneViolation):
+            guard.assert_tap_safe(180, 95)
+        with self.assertRaises(ForbiddenZoneViolation):
+            guard.assert_tap_safe(130, 1270)
 
     def test_coordinate_scaling_720x1506_to_1080x2259(self) -> None:
         img = Image.new("RGB", (720, 1506), (120, 120, 120))

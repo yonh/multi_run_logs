@@ -116,6 +116,11 @@ def scan_dynamic_bubbles(
     yp_mask = (r > 220) & (g > 205) & (b < 150) & (r - b > 80)
     og_mask = (g > 110) & (g - r > 12) & (g - b > 25)
     ro_mask = (r > 185) & (r - g > 55) & (r - b > 80)
+    sr_mask = (r > 150) & (r - g > 70) & (r - b > 90)
+    br_mask = (r > 70) & (r < 190) & (g > 35) & (g < 140) & (b < 100) & (r - b > 20)
+    pu_mask = (r > 80) & (b > 90) & (b - g > 15) & (r - g > 5)
+    bk_mask = (r < 80) & (g < 80) & (b < 80)
+    yc_mask = (r > 200) & (g > 160) & (b < 100)
     v_map = np.maximum(np.maximum(r, g), b) / 255.0
 
     cash_cells: list[tuple[float, int, int]] = []
@@ -143,10 +148,41 @@ def scan_dynamic_bubbles(
                     cash_cells.append((ro_frac + w_frac, cx, cy))
                     continue
 
-            if cy >= 560 and w_frac >= 0.32 and wg_frac < 0.14:
+            if cy >= 520 and w_frac >= 0.32 and wg_frac < 0.14:
                 og_frac = float(og_mask[y1:y2, x1:x2].mean())
                 ro_frac = float(ro_mask[y1:y2, x1:x2].mean())
-                if og_frac >= 0.12 or ro_frac >= 0.08:
+                if include_cream_bubbles:
+                    # Reskinned cream bubbles in 爷爷的农院 need semantic filtering:
+                    # red ladybug pest bubbles are ad traps, purple fruit bubbles are order hints,
+                    # black text speech bubbles and white clothing/path highlights are not actions.
+                    sr_frac = float(sr_mask[y1:y2, x1:x2].mean())
+                    br_frac = float(br_mask[y1:y2, x1:x2].mean())
+                    pu_frac = float(pu_mask[y1:y2, x1:x2].mean())
+                    bk_frac = float(bk_mask[y1:y2, x1:x2].mean())
+                    yc_frac = float(yc_mask[y1:y2, x1:x2].mean())
+                    if sr_frac >= 0.035 or pu_frac >= 0.04 or bk_frac >= 0.08 or yc_frac >= 0.04:
+                        continue
+                    seedling_icon = og_frac >= 0.055 and 0.06 <= br_frac <= 0.22
+                    feed_icon = 850 <= cy <= 1040 and (cx <= 180 or cx >= 540) and 0.035 <= br_frac <= 0.22 and og_frac < 0.045
+                    if seedling_icon:
+                        # A real plant bubble floats over empty brown soil. Pest/speedup bubbles
+                        # float over green crops; NPC/order bubbles float over stone/path tiles.
+                        sx1, sx2 = max(0, cx - 42), min(REF_W, cx + 42)
+                        sy1, sy2 = min(REF_H, cy + 38), min(REF_H, cy + 92)
+                        if sy2 <= sy1:
+                            continue
+                        sub = arr[sy1:sy2, sx1:sx2]
+                        sr, sg, sb = sub[:, :, 0], sub[:, :, 1], sub[:, :, 2]
+                        soil_frac = float(
+                            ((sr > 70) & (sr < 190) & (sg > 35) & (sg < 135) & (sb < 95) & (sr - sg > 10)).mean()
+                        )
+                        plant_frac = float(
+                            ((sg > 90) & (sg - sr > 10) & (sg - sb > 15)).mean()
+                        )
+                        seedling_icon = soil_frac >= 0.40 and plant_frac <= 0.08
+                    if not (seedling_icon or feed_icon):
+                        continue
+                elif og_frac >= 0.12 or ro_frac >= 0.08:
                     continue
                 if py2 > py1 and float(yp_mask[py1:py2, max(0, cx - 36) : min(REF_W, cx + 36)].mean()) >= 0.08:
                     continue
@@ -194,7 +230,18 @@ def scan_dynamic_bubbles(
                     yp_mask[cy1:cy2, max(0, mx - 44) : min(REF_W, mx + 44)].mean()
                 ) >= 0.06:
                     continue
-            if state == "empty_seed" and my >= 980:
+                center_yc = float(
+                    yc_mask[
+                        max(0, my - 32) : min(REF_H, my + 32),
+                        max(0, mx - 32) : min(REF_W, mx + 32),
+                    ].mean()
+                )
+                if center_yc >= 0.05:
+                    continue
+            if state == "empty_seed" and 850 <= my <= 1040 and (mx <= 180 or mx >= 540):
+                slot_type = "fish_pond" if mx <= 180 else "livestock_pen"
+                b_state = "restock_bubble"
+            elif state == "empty_seed" and my >= 980:
                 slot_type = "fish_pond" if mx < 360 else "livestock_pen"
                 b_state = "restock_bubble"
             else:

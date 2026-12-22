@@ -1,57 +1,68 @@
 {
   "pkg": "com.hnscsj.yydny",
-  "updated_at": 1795956378.50064,
+  "updated_at": 1796730036.073854,
   "q_table": {
     "plot::harvest_cash": {
       "slot_type": "plot",
       "visual_state": "harvest_cash",
-      "attempts": 4,
-      "effective_count": 4,
-      "noop_count": 0,
-      "popup_count": 0,
+      "attempts": 54,
+      "effective_count": 51,
+      "noop_count": 1,
+      "popup_count": 2,
       "trap_count": 0,
-      "q_value": 1.0,
-      "ema_diff": 0.05349
+      "q_value": 0.9506,
+      "ema_diff": 0.12871
     },
     "plot::empty_seed": {
       "slot_type": "plot",
       "visual_state": "empty_seed",
-      "attempts": 8,
-      "effective_count": 3,
-      "noop_count": 3,
+      "attempts": 17,
+      "effective_count": 8,
+      "noop_count": 5,
       "popup_count": 2,
       "trap_count": 0,
-      "q_value": -0.5005,
-      "ema_diff": 0.01703
+      "q_value": -0.4897,
+      "ema_diff": 0.09789
     },
     "fish_pond::restock_bubble": {
       "slot_type": "fish_pond",
       "visual_state": "restock_bubble",
-      "attempts": 1,
-      "effective_count": 0,
-      "noop_count": 0,
+      "attempts": 14,
+      "effective_count": 10,
+      "noop_count": 2,
       "popup_count": 1,
       "trap_count": 0,
-      "q_value": -1.5,
-      "ema_diff": 0.004
+      "q_value": 0.2261,
+      "ema_diff": 0.18115
+    },
+    "livestock_pen::restock_bubble": {
+      "slot_type": "livestock_pen",
+      "visual_state": "restock_bubble",
+      "attempts": 12,
+      "effective_count": 8,
+      "noop_count": 1,
+      "popup_count": 3,
+      "trap_count": 0,
+      "q_value": -0.3399,
+      "ema_diff": 0.22797
     }
   },
   "timings": {
     "plot_tap": {
       "category": "plot_tap",
-      "delay_ms": 1591,
+      "delay_ms": 328,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 7,
-      "backoffs": 6
+      "successes": 76,
+      "backoffs": 21
     },
     "popup_close": {
       "category": "popup_close",
       "delay_ms": 2000,
       "min_ms": 140,
       "max_ms": 2000,
-      "successes": 0,
-      "backoffs": 7
+      "successes": 8,
+      "backoffs": 29
     },
     "nav_switch": {
       "category": "nav_switch",
@@ -62,11 +73,46 @@
       "backoffs": 0
     }
   },
-  "popup_reflexes": [],
+  "popup_reflexes": [
+    {
+      "reflex_id": "cd054fd023",
+      "dhash_hex": "c2c2ab6556c825f0dae1a4c0cd993b6272c4ed0bea17d08e21994900b03130db",
+      "center_rgb": [
+        134.2,
+        119.72,
+        82.45
+      ],
+      "action_type": "tap",
+      "x": 649,
+      "y": 256,
+      "label": "close_offline_income_modal",
+      "notes": "离线收益弹层右上X；用户确认X/只领都是低收入逻辑，但X本次实测可直接关闭且不看广告",
+      "hits": 2,
+      "created_at": 1796452300.985939,
+      "card_dhash_hex": "0a5e19aceec9ccd17198e3318e630ec6390d7818f806f070e31fee1e9078ce47"
+    },
+    {
+      "reflex_id": "e9d7283c18",
+      "dhash_hex": "c2c2ab6454b93176422ca4d94cb2916522ce65949b3996526ca7c90090a100dc",
+      "center_rgb": [
+        224.98,
+        208.91,
+        181.28
+      ],
+      "action_type": "tap",
+      "x": 665,
+      "y": 265,
+      "label": "close_pending_redpacket_orders",
+      "notes": "待领取红包/订单进度页，非生产界面；点右上X偏上位置关闭，不点进行中奖励入口",
+      "hits": 2,
+      "created_at": 1796452432.3282251,
+      "card_dhash_hex": "8c5134b07b74c8c99190a326460fce91193e305c64c8c1d9d22326464ece96b5"
+    }
+  ],
   "stats": {
     "baseline_action_ms": 3000.0,
-    "total_steps": 20,
-    "total_step_ms": 6077.15,
-    "avg_action_ms": 303.86
+    "total_steps": 134,
+    "total_step_ms": 37420.03,
+    "avg_action_ms": 279.25
   }
 }

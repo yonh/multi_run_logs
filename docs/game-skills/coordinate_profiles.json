@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "devices": {
+    "6da52704-4940-4a43-9abe-a9fe6c0af867": {
+      "screen": {
+        "device_w": 1080,
+        "device_h": 2259,
+        "frame_w": 720,
+        "frame_h": 1506
+      },
+      "packages": {
+        "com.hnscsj.yydny": {
+          "actions": {
+            "harvest_normal_no_ad": {
+              "x": 330,
+              "y": 1115,
+              "coord_space": "frame",
+              "validated_at": 1796454406.983974,
+              "validation_count": 2,
+              "method": "grid_probe_roi_diff",
+              "notes": "丰收普通收获有效热区偏文字左下"
+            },
+            "plant_all_crops": {
+              "x": 360,
+              "y": 1190,
+              "coord_space": "frame",
+              "validated_at": 1796454407.0756931,
+              "validation_count": 1,
+              "method": "drawer_button_validated",
+              "notes": "种植作物抽屉绿色一键种植按钮"
+            },
+            "restock_all_animals": {
+              "x": 360,
+              "y": 1190,
+              "coord_space": "frame",
+              "validated_at": 1796454407.166543,
+              "validation_count": 1,
+              "method": "drawer_button_validated",
+              "notes": "养殖动物抽屉绿色一键养殖按钮"
+            },
+            "manual_select_grape": {
+              "x": 357,
+              "y": 748,
+              "coord_space": "frame",
+              "validated_at": 1796454407.25766,
+              "validation_count": 1,
+              "method": "manual_card_validated",
+              "notes": "种植抽屉葡萄卡片；点击后手动单块种植"
+            },
+            "harvest_kitchen_slot1": {
+              "x": 130,
+              "y": 660,
+              "coord_space": "frame",
+              "validated_at": 1796458067.30945,
+              "validation_count": 1,
+              "method": "constrained_grid_validated",
+              "notes": "厨房/美食制作第一槽收获按钮有效热区偏左下；中心文字和拟真按压无效，网格探测命中"
+            }
+          }
+        },
+        "com.knqly.yysg": {
+          "actions": {
+            "close_unlock_species_modal": {
+              "x": 649,
+              "y": 433,
+              "coord_space": "frame",
+              "validated_at": 1796456735.934334,
+              "validation_count": 1,
+              "method": "preview_visual_center",
+              "notes": "内层解锁物种弹窗右上圆形X中心；避免黄色免费解锁广告，也不必要花1500解锁非订单甲鱼"
+            },
+            "open_brew_nav": {
+              "x": 278,
+              "y": 1395,
+              "coord_space": "frame",
+              "validated_at": 1796475727.480972,
+              "validation_count": 1,
+              "method": "manual_validated_vlm_debug",
+              "notes": "底部制药图标有效热区偏圆形药臼中心；MAI原始点偏低约21 frame px"
+            },
+            "close_brew_modal_x": {
+              "x": 680,
+              "y": 252,
+              "coord_space": "frame",
+              "validated_at": 1796475727.593977,
+              "validation_count": 1,
+              "method": "manual_validated_vlm_debug",
+              "notes": "药房弹窗右上X实测有效点偏视觉中心右侧；勿点药房内其他按钮"
+            },
+            "plant_all_herbs": {
+              "x": 360,
+              "y": 1190,
+              "coord_space": "frame",
+              "validated_at": 1796804383.607668,
+              "validation_count": 1,
+              "method": "validated_live_drawer",
+              "notes": "荣耀实测种植药材抽屉一键种植有效热区中心；旧y1240偏低可能只按到按钮边缘"
+            },
+            "restock_all_animals": {
+              "x": 360,
+              "y": 1190,
+              "coord_space": "frame",
+              "validated_at": 1796804383.702353,
+              "validation_count": 1,
+              "method": "validated_live_drawer",
+              "notes": "荣耀实测养殖抽屉一键养殖有效热区中心；与种植抽屉按钮同位"
+            }
+          }
+        }
+      }
+    }
+  }
+}

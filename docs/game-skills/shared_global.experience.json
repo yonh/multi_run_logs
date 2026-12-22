@@ -1,6 +1,6 @@
 {
   "pkg": "shared_global",
-  "updated_at": 1795956021.580889,
+  "updated_at": 1796452301.223723,
   "q_table": {},
   "timings": {
     "plot_tap": {
@@ -198,6 +198,40 @@
       "hits": 0,
       "created_at": 1795956021.5808342,
       "card_dhash_hex": "38e271cec33db800e001c027805dc8ac01e0c3c38368004003a4c549d308061e"
+    },
+    {
+      "reflex_id": "68dd542863",
+      "dhash_hex": "2ee87db47fe06ff120e349c6b38f07188e71dcc398807000e40008008083e081",
+      "center_rgb": [
+        117.54,
+        118.8,
+        120.12
+      ],
+      "action_type": "tap",
+      "x": 220,
+      "y": 872,
+      "label": "leave_reward_ad_confirm",
+      "notes": "广告退出确认框：按用户策略不主动看广告，点左侧放弃奖励离开；严禁点右侧抓住奖励机会",
+      "hits": 0,
+      "created_at": 1796452301.106379,
+      "card_dhash_hex": "18d829539aa200082a5c5c1e800d00b0d1618300860b0c0000000000000003ef"
+    },
+    {
+      "reflex_id": "d5647aba52",
+      "dhash_hex": "7ee87df47fe07ff1a4e349c83194db2d36704cc798837000ef005b05801bf183",
+      "center_rgb": [
+        161.94,
+        165.96,
+        161.95
+      ],
+      "action_type": "tap",
+      "x": 648,
+      "y": 140,
+      "label": "close_reward_ad_top_x",
+      "notes": "激励视频/浏览广告页右上X；用于尽快退出广告，不点蓝色我要更快拿奖或广告内容",
+      "hits": 0,
+      "created_at": 1796452301.223677,
+      "card_dhash_hex": "39ff6c53daa7a5486e50188ad595ab2a174cab05861b8c000a42800000001c0f"
     }
   ],
   "stats": {
